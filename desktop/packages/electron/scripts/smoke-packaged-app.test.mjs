@@ -27,17 +27,17 @@ describe("smoke-packaged-app args", () => {
   })
 
   test("expects the independently pinned runtime rather than the Desktop release version", async () => {
-    expect(await readExpectedBundledAxCodeVersion({})).toBe("7.30.30")
+    expect(await readExpectedBundledAxCodeVersion({})).toBe("7.31.10")
     expect(await readExpectedBundledAxCodeVersion({ AX_CODE_DESKTOP_SMOKE_EXPECTED_AX_CODE_VERSION: "v7.24.3" })).toBe(
       "7.24.3",
     )
   })
   test("checks the actual managed installer target rather than binary availability", () => {
-    expect(() => assertPinnedAxEngineStatus({ dependency: { available: false, pinnedVersion: "8.0.6" } }, "8.0.6"))
+    expect(() => assertPinnedAxEngineStatus({ dependency: { available: false, pinnedVersion: "8.2.0" } }, "8.2.0"))
       .not.toThrow()
-    expect(() => assertPinnedAxEngineStatus({ dependency: { available: true, pinnedVersion: "8.0.4" } }, "8.0.6"))
+    expect(() => assertPinnedAxEngineStatus({ dependency: { available: true, pinnedVersion: "8.0.4" } }, "8.2.0"))
       .toThrow("did not select the pinned AX Engine")
-    expect(() => assertPinnedAxEngineStatus({}, "8.0.6")).toThrow("did not select the pinned AX Engine")
+    expect(() => assertPinnedAxEngineStatus({}, "8.2.0")).toThrow("did not select the pinned AX Engine")
   })
   test("uses an isolated Electron profile", () => {
     expect(buildSmokeAppArgs({ userDataDir: "/tmp/ax-code-smoke-user-data" })).toEqual([

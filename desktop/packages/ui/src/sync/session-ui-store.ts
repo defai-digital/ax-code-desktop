@@ -225,8 +225,8 @@ interface WorkModeSendCheck {
   allowUnverifiedToolCalling?: boolean
   /** The catalog of the directory the send goes to; defaults to the active directory's. */
   providers?: ProviderWithModelList[]
-  /** The directory whose command catalog decides an explicit `/council` or `/arena`; defaults to the active one. */
-  commandCatalogDirectory?: string
+  /** Use the active catalog when omitted. Null means the session's directory is unresolved. */
+  commandCatalogDirectory?: string | null
 }
 
 /**
@@ -248,7 +248,7 @@ async function findWorkModeSendRefusal(
   const refusal = command
     ? workModeRefusal(command, model, input.allowUnverifiedToolCalling, input.providers)
     : null
-  if (!command || !refusal) return null
+  if (!command || !refusal || input.commandCatalogDirectory === null) return null
   const catalog = input.commandCatalogDirectory
     ? await resolveSlashCommand(command, undefined, await loadDirectoryCommandCatalog(input.commandCatalogDirectory))
     : await resolveSlashCommand(command)
@@ -320,8 +320,8 @@ export function routeMessage(params: {
   let directoryCommandCatalog: DirectoryCommandCatalog | undefined
   const run = async (): Promise<void> => {
     if (params.inputMode === "shell") {
-      const sdk = axCodeClient.getSdkClient()
-      const dir = axCodeClient.getDirectory() || undefined
+      const dir = normalizePath(params.directory) ?? axCodeClient.getDirectory()
+      const sdk = dir ? axCodeClient.getScopedSdkClient(dir) : axCodeClient.getSdkClient()
       const result = await sdk.session.shell({
         sessionID: params.sessionId,
         directory: dir,
@@ -407,6 +407,7 @@ export function routeMessage(params: {
             axCodeClient
               .sendCommand({
                 id: params.sessionId,
+                directory: params.directory ?? undefined,
                 providerID: params.providerID,
                 modelID: params.modelID,
                 command: cmdName,
@@ -438,6 +439,7 @@ export function routeMessage(params: {
             axCodeClient
               .sendMessage({
                 id: params.sessionId,
+                directory: params.directory ?? undefined,
                 providerID: params.providerID,
                 modelID: params.modelID,
                 text: fallback,
@@ -489,6 +491,7 @@ export function routeMessage(params: {
         axCodeClient
           .sendMessage({
             id: params.sessionId,
+            directory: params.directory ?? undefined,
             providerID: team.providerID,
             modelID: team.modelID,
             text: params.content,
@@ -1467,18 +1470,6 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
       refuseDraftSend()
     }
 
-    // Clear non-Git changed-files bar on new user message for current session
-    const sid = startedFromDraft ? null : normalizeSessionId(options?.sessionId ?? get().currentSessionId)
-    if (sid) {
-      const map = new Map(get().pendingChangesBarDismissed)
-      map.delete(sid)
-      set({ pendingChangesBarDismissed: map })
-      // A new user turn supersedes the recorded abort: the status row stops
-      // showing "Aborted" and the working indicator re-arms. No-op when the
-      // session has no abort flag.
-      get().acknowledgeSessionAbort(sid)
-    }
-
     const trimmedAgent = typeof agent === "string" && agent.trim().length > 0 ? agent.trim() : undefined
 
     // ---- New session from draft ----
@@ -1660,6 +1651,9 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
       set({ error: WORK_SESSION_SEND_DISABLED })
       throw new Error(WORK_SESSION_SEND_DISABLED)
     }
+    const currentSessionDirectory = get().getDirectoryForSession(targetSessionId)
+    const commandCatalogDirectory =
+      currentSessionDirectory !== axCodeClient.getDirectory() ? currentSessionDirectory : undefined
     const effectiveAgent = trimmedAgent || sessionAgentSelection || configAgentName || undefined
 
     // Before the selection is saved or the message-sent notification goes out for a refused send.
@@ -1671,8 +1665,21 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
         modelID,
         inputMode,
         allowUnverifiedToolCalling: options?.allowUnverifiedToolCalling,
+        commandCatalogDirectory,
       }),
     )
+
+    if (!currentSessionDirectory) {
+      const error = formatMessage(useI18nStore.getState().dictionary, "chat.chatInput.sessionDirectoryUnavailable")
+      set({ error })
+      throw new Error(error)
+    }
+    await waitForWorktreeBootstrap(currentSessionDirectory)
+
+    const dismissed = new Map(get().pendingChangesBarDismissed)
+    if (dismissed.delete(targetSessionId)) set({ pendingChangesBarDismissed: dismissed })
+    // A new turn supersedes the recorded abort and re-arms the working indicator.
+    get().acknowledgeSessionAbort(targetSessionId)
 
     if (effectiveAgent) {
       useSelectionStore.getState().saveSessionAgentSelection(targetSessionId, effectiveAgent)
@@ -1696,13 +1703,6 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
       useViewportStore.setState({ sessionMemoryState: newMemState })
     }
 
-    const currentSessionDirectory = targetSessionId
-      ? normalizePath(get().getDirectoryForSession(targetSessionId))
-      : null
-    if (currentSessionDirectory) {
-      await waitForWorktreeBootstrap(currentSessionDirectory)
-    }
-
     notifyMessageSent(targetSessionId)
 
     markPendingUserSendAnimation(targetSessionId)
@@ -1712,6 +1712,8 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
     await routeMessage({
       sessionId: targetSessionId,
       directory: currentSessionDirectory,
+      commandCatalogDirectory:
+        currentSessionDirectory !== axCodeClient.getDirectory() ? currentSessionDirectory : commandCatalogDirectory ?? undefined,
       messageId: options?.messageId,
       agentTeam: options?.agentTeam,
       workMode: options?.workMode,
@@ -2002,6 +2004,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
     try {
       await axCodeClient.sendMessage({
         id: session.id,
+        directory: normalizePath(session.directory) ?? directory ?? undefined,
         providerID: sendChoice.providerID,
         modelID: sendChoice.modelID,
         text: assistantPlanText,
@@ -2033,7 +2036,8 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
     if (attachmentDirectory) return attachmentDirectory
     const sessions = getAllSyncSessions()
     const session = sessions.find((s) => s.id === sessionId)
-    if (session) return resolveDirectoryKey(session)
+    const syncDirectory = session ? resolveDirectoryKey(session) : null
+    if (syncDirectory) return syncDirectory
     const globalStore = useGlobalSessionsStore.getState()
     const globalSession = [...globalStore.activeSessions, ...globalStore.archivedSessions].find(
       (s) => s.id === sessionId,

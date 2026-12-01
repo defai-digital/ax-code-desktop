@@ -7,6 +7,7 @@ vi.mock("@/lib/ax-code/client", () => ({
     getDirectory: () => "/proj-a",
     setDirectory: () => {},
     getSdkClient: () => ({ session: { shell: (...args: unknown[]) => shellSend(...args) } }),
+    getScopedSdkClient: () => ({ session: { shell: (...args: unknown[]) => shellSend(...args) } }),
   },
 }))
 

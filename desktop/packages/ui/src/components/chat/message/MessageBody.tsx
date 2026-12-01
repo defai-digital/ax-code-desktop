@@ -421,7 +421,6 @@ const UserMessageBody = React.memo(
     messageId,
     parts,
     isMobile,
-    alwaysShowActions = isMobile,
     hasTouchInput,
     hasTextContent,
     onCopyMessage,
@@ -438,7 +437,6 @@ const UserMessageBody = React.memo(
     messageId: string
     parts: Part[]
     isMobile: boolean
-    alwaysShowActions?: boolean
     hasTouchInput?: boolean
     hasTextContent?: boolean
     onCopyMessage?: () => void
@@ -543,38 +541,24 @@ const UserMessageBody = React.memo(
       showUserActions ? (
         <div
           className={cn(
-            "group/user-actions",
+            "flex items-center justify-between",
             isMobile
               ? userActionsMode === "inline"
-                ? "flex items-center justify-between pt-2 pb-3"
+                ? "pt-2 pb-3"
                 : stickyUserHeaderEnabled
-                  ? "flex h-9 items-center justify-between pt-0"
-                  : "flex h-11 items-center justify-between pt-0"
+                  ? "h-9"
+                  : "h-11"
               : userActionsMode === "inline"
-                ? "absolute top-full left-0 right-0 z-10 pt-5 flex items-center justify-between"
-                : "flex h-8 items-center justify-between pt-2",
+                ? "mt-2"
+                : "h-8 pt-2",
           )}
         >
           {showTimestampInActionsRow && (
-            <span
-              className={cn(
-                "typography-micro text-muted-foreground tabular-nums select-none",
-                alwaysShowActions
-                  ? "opacity-100"
-                  : "opacity-0 transition-opacity duration-150 group-hover/message:opacity-100 group-hover/user-actions:opacity-100 group-hover/user-shell:opacity-100",
-              )}
-            >
+            <span className="typography-micro text-muted-foreground tabular-nums select-none">
               {formattedUserTimestamp}
             </span>
           )}
-          <div
-            className={cn(
-              "flex items-center justify-end gap-1",
-              alwaysShowActions
-                ? "pointer-events-auto opacity-100"
-                : "pointer-events-none opacity-0 transition-opacity duration-150 group-hover/message:pointer-events-auto group-hover/message:opacity-100 group-hover/user-actions:pointer-events-auto group-hover/user-actions:opacity-100 group-hover/user-shell:pointer-events-auto group-hover/user-shell:opacity-100",
-            )}
-          >
+          <div className="ml-auto flex items-center justify-end gap-1">
             {onRevert && (
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -677,7 +661,7 @@ const UserMessageBody = React.memo(
 
     return (
       <div
-        className="relative w-full group/message"
+        className="relative w-full"
         style={CONTAIN_LAYOUT_STYLE}
         onTouchStart={isTouchContext && canCopyMessage && hasCopyableText ? revealCopyHint : undefined}
       >
@@ -2022,7 +2006,6 @@ const MessageBody = React.memo(({ isUser, ...props }: MessageBodyProps) => {
         messageId={props.messageId}
         parts={props.parts}
         isMobile={props.isMobile}
-        alwaysShowActions={props.alwaysShowActions}
         hasTouchInput={props.hasTouchInput}
         hasTextContent={props.hasTextContent}
         onCopyMessage={props.onCopyMessage}

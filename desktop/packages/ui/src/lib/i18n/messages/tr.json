@@ -5505,5 +5505,6 @@
   "supervision.dispatch.repoCheckFailed": "Bu projenin bir Git deposu olup olmadığı denetlenemedi, bu yüzden henüz hiçbir şey gönderilemez.",
   "supervision.dispatch.repoCheckRetry": "Yeniden denetle",
   "chat.chatInput.draftRetargeted": "Tasla\u011f\u0131n hedefi, mesaj g\u00f6nderilmeden \u00f6nce de\u011fi\u015fti",
+  "chat.chatInput.sessionDirectoryUnavailable": "Mesaj g\u00f6ndermeden \u00f6nce oturumu ait oldu\u011fu projeden yeniden a\u00e7\u0131n.",
   "supervision.dispatch.providersLoading": "Bu projenin modelleri h\u00e2l\u00e2 y\u00fckleniyor. Biraz sonra tekrar deneyin."
 }

@@ -5505,5 +5505,6 @@
   "supervision.dispatch.repoCheckFailed": "无法检查此项目是否为 Git 仓库，因此暂时不能派发。",
   "supervision.dispatch.repoCheckRetry": "重新检查",
   "chat.chatInput.draftRetargeted": "\u6d88\u606f\u53d1\u9001\u524d\uff0c\u8349\u7a3f\u7684\u76ee\u6807\u5df2\u66f4\u6539",
+  "chat.chatInput.sessionDirectoryUnavailable": "\u8bf7\u5148\u4ece\u8be5\u4f1a\u8bdd\u6240\u5c5e\u7684\u9879\u76ee\u91cd\u65b0\u6253\u5f00\u4f1a\u8bdd\uff0c\u518d\u53d1\u9001\u6d88\u606f\u3002",
   "supervision.dispatch.providersLoading": "\u6b64\u9879\u76ee\u7684\u6a21\u578b\u4ecd\u5728\u52a0\u8f7d\u4e2d\u3002\u8bf7\u7a0d\u540e\u91cd\u8bd5\u3002"
 }

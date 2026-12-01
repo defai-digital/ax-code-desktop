@@ -5505,5 +5505,6 @@
   "supervision.dispatch.repoCheckFailed": "Impossibile verificare se questo progetto è un repository Git, quindi per ora non si può avviare nulla.",
   "supervision.dispatch.repoCheckRetry": "Verifica di nuovo",
   "chat.chatInput.draftRetargeted": "La destinazione della bozza \u00e8 cambiata prima dell'invio del messaggio",
+  "chat.chatInput.sessionDirectoryUnavailable": "Riapri la sessione dal suo progetto prima di inviare un messaggio.",
   "supervision.dispatch.providersLoading": "I modelli di questo progetto sono ancora in caricamento. Riprova tra un momento."
 }

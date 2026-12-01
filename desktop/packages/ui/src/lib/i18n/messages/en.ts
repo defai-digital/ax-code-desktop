@@ -2323,6 +2323,7 @@ export const dict = {
   "chat.chatInput.toast.undoFailed": "Failed to undo the last step",
   "chat.chatInput.toast.redoFailed": "Failed to redo the last step",
   "chat.chatInput.draftRetargeted": "The draft's target changed before the message was sent",
+  "chat.chatInput.sessionDirectoryUnavailable": "Reopen the session from its project before sending a message.",
   "chat.chatInput.sendNeedsModel": "Send needs a model.",
   "chat.chatInput.sendNeedsTarget": "Worktree {name} is no longer available. Choose where to send.",
   "chat.chatInput.target.notFound": "{name} (not found)",
