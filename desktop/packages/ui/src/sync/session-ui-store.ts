@@ -225,8 +225,8 @@ interface WorkModeSendCheck {
   allowUnverifiedToolCalling?: boolean
   /** The catalog of the directory the send goes to; defaults to the active directory's. */
   providers?: ProviderWithModelList[]
-  /** The directory whose command catalog decides an explicit `/council` or `/arena`; defaults to the active one. */
-  commandCatalogDirectory?: string
+  /** Use the active catalog when omitted. Null means the session's directory is unresolved. */
+  commandCatalogDirectory?: string | null
 }
 
 /**
@@ -248,7 +248,7 @@ async function findWorkModeSendRefusal(
   const refusal = command
     ? workModeRefusal(command, model, input.allowUnverifiedToolCalling, input.providers)
     : null
-  if (!command || !refusal) return null
+  if (!command || !refusal || input.commandCatalogDirectory === null) return null
   const catalog = input.commandCatalogDirectory
     ? await resolveSlashCommand(command, undefined, await loadDirectoryCommandCatalog(input.commandCatalogDirectory))
     : await resolveSlashCommand(command)
@@ -1652,11 +1652,6 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
       throw new Error(WORK_SESSION_SEND_DISABLED)
     }
     const currentSessionDirectory = get().getDirectoryForSession(targetSessionId)
-    if (!currentSessionDirectory) {
-      const error = formatMessage(useI18nStore.getState().dictionary, "chat.chatInput.sessionDirectoryUnavailable")
-      set({ error })
-      throw new Error(error)
-    }
     const commandCatalogDirectory =
       currentSessionDirectory !== axCodeClient.getDirectory() ? currentSessionDirectory : undefined
     const effectiveAgent = trimmedAgent || sessionAgentSelection || configAgentName || undefined
@@ -1674,6 +1669,11 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
       }),
     )
 
+    if (!currentSessionDirectory) {
+      const error = formatMessage(useI18nStore.getState().dictionary, "chat.chatInput.sessionDirectoryUnavailable")
+      set({ error })
+      throw new Error(error)
+    }
     await waitForWorktreeBootstrap(currentSessionDirectory)
 
     const dismissed = new Map(get().pendingChangesBarDismissed)
@@ -1713,7 +1713,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
       sessionId: targetSessionId,
       directory: currentSessionDirectory,
       commandCatalogDirectory:
-        currentSessionDirectory !== axCodeClient.getDirectory() ? currentSessionDirectory : commandCatalogDirectory,
+        currentSessionDirectory !== axCodeClient.getDirectory() ? currentSessionDirectory : commandCatalogDirectory ?? undefined,
       messageId: options?.messageId,
       agentTeam: options?.agentTeam,
       workMode: options?.workMode,
