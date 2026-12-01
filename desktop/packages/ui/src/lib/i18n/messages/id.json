@@ -5505,5 +5505,6 @@
   "supervision.dispatch.repoCheckFailed": "Tidak dapat memeriksa apakah proyek ini repositori Git, jadi belum ada yang bisa dikirim.",
   "supervision.dispatch.repoCheckRetry": "Periksa lagi",
   "chat.chatInput.draftRetargeted": "Target draf berubah sebelum pesan dikirim",
+  "chat.chatInput.sessionDirectoryUnavailable": "Buka kembali sesi dari proyeknya sebelum mengirim pesan.",
   "supervision.dispatch.providersLoading": "Model proyek ini masih dimuat. Coba lagi sebentar lagi."
 }

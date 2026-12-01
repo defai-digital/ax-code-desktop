@@ -202,7 +202,6 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
   const messageRole = React.useMemo(() => deriveMessageRole(message.info), [message.info])
   const isUser = messageRole.isUser
   const useExternalUserActionsRow = isUser && (isMobile || !stickyUserHeader)
-  const showStickyInlineHoverRow = isUser && !isMobile && stickyUserHeader && !useExternalUserActionsRow
 
   const sessionId = message.info.sessionID
   const planModeEnabled = useFeatureFlagsStore((state) => state.planModeEnabled)
@@ -1059,8 +1058,8 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
                 ignoreContextDisabled
                 respectReducedMotion
               >
-                <div className={cn("relative flex justify-end", !isMobile ? "group/user-shell" : undefined)}>
-                  <div className={cn("max-w-[85%]", showStickyInlineHoverRow ? "pb-5" : undefined)}>
+                <div className="relative flex justify-end">
+                  <div className="max-w-[85%]">
                     <div style={USER_BUBBLE_STYLE} className="px-5 py-3 shadow-none border border-primary/5">
                       <MessageBody
                         messageId={message.info.id}
@@ -1071,7 +1070,6 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
                         messageCreatedAt={messageCreatedAt ?? undefined}
                         syntaxTheme={syntaxTheme}
                         isMobile={isMobile}
-                        alwaysShowActions={alwaysShowMessageActions}
                         hasTouchInput={hasTouchInput}
                         copiedCode={copiedCode}
                         onCopyCode={handleCopyCode}
@@ -1109,7 +1107,6 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
                         messageCreatedAt={messageCreatedAt ?? undefined}
                         syntaxTheme={syntaxTheme}
                         isMobile={isMobile}
-                        alwaysShowActions={alwaysShowMessageActions}
                         hasTouchInput={hasTouchInput}
                         copiedCode={copiedCode}
                         onCopyCode={handleCopyCode}

@@ -938,6 +938,7 @@ class AxCodeService {
 
   async sendMessage(params: {
     id: string
+    directory?: string
     providerID: string
     modelID: string
     text: string
@@ -961,12 +962,8 @@ class AxCodeService {
     }
   }): Promise<string> {
     const languageSystem = conversationInstruction(useI18nStore.getState().conversation)
-    // Snapshot the directory up front: this method awaits multiple times below
-    // (file normalization, worktree bootstrap, the fetch itself), and a
-    // concurrent project switch can mutate `this.currentDirectory` mid-flight.
-    // Using a local snapshot consistently ensures the whole request routes to
-    // the directory that was active when the send started.
-    const directory = this.currentDirectory
+    // A routed send can wait for the connection before reaching this method.
+    const directory = this.normalizeCandidatePath(params.directory) ?? this.currentDirectory
 
     // Guard against an unselected/stale model. The backend rejects an empty or
     // missing providerID/modelID with an opaque `InvalidRequestError` (400);
@@ -1201,6 +1198,7 @@ class AxCodeService {
 
   async sendCommand(params: {
     id: string
+    directory?: string
     providerID: string
     modelID: string
     command: string
@@ -1211,11 +1209,7 @@ class AxCodeService {
     messageId?: string
   }): Promise<string> {
     const languageSystem = conversationInstruction(useI18nStore.getState().conversation)
-    // Snapshot the directory up front: file normalization below awaits, and a
-    // concurrent project switch can mutate `this.currentDirectory` mid-flight.
-    // Use this snapshot consistently so the request routes to the directory
-    // that was active when the command was issued.
-    const directory = this.currentDirectory
+    const directory = this.normalizeCandidatePath(params.directory) ?? this.currentDirectory
 
     const tempMessageId = params.messageId ?? ascendingId("msg")
 

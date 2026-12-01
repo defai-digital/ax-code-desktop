@@ -82,6 +82,16 @@ const outcome = await runHarness({
       }
 
       await openSessionA()
+      const actions = ["Revert to this message", "Edit this message and rerun", "Fork from this message", "Copy message text"]
+      const userMessage = `[data-message-id="${e2e.scenario.portfolioMessages[sessionA.id][0].info.id}"]`
+      await audit.wait(`(() => {
+        const message = document.querySelector(${JSON.stringify(userMessage)})
+        return Boolean(message) && ${JSON.stringify(actions)}.every((label) => {
+          const button = [...message.querySelectorAll("button")].find((el) => el.getAttribute("aria-label") === label)
+          if (!button || !button.checkVisibility({ opacityProperty: true })) return false
+          return getComputedStyle(button).pointerEvents !== "none"
+        })
+      })()`, "user message actions visible without hover")
       await capture("session-open")
 
       const waitProjectMenu = (expanded) =>

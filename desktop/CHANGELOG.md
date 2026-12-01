@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [7.30.33] - 2026-12-01
+
+### Changed
+
+- Bundle the signed AX Code CLI 7.31.10 and set the managed AX Engine installer to 8.2.0 on supported Apple Silicon Macs.
+
+### Fixed
+
+- Send follow-up messages, slash commands and shell input to the session's own project, even if the active project changes during the send. Ask the user to reopen the session when its directory cannot be resolved, and keep the unsent text.
+- Keep Revert, Edit and rerun, Fork, and Copy visible beneath sent user messages on desktop.
+
 ## [7.30.32] - 2026-11-24
 
 ### Changed

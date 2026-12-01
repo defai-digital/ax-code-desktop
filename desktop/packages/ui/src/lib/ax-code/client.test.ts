@@ -124,6 +124,30 @@ describe("formatPromptSendError", () => {
 })
 
 describe("axCodeClient directory normalization", () => {
+  test("routes prompts and slash commands to the explicit Windows session directory", async () => {
+    axCodeClient.setDirectory("C:/projects/other")
+    const request = { id: "ses_target", providerID: "provider", modelID: "model", directory: "c:/projects/owner" }
+    const urls: URL[] = []
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, options) => {
+      if (options?.method !== "POST") return Response.json({ status: "ready" })
+      urls.push(new URL(String(url)))
+      return new Response(null, { status: 204 })
+    })
+
+    try {
+      await axCodeClient.sendMessage({ ...request, text: "Follow up" })
+      await axCodeClient.sendCommand({ ...request, command: "review" })
+
+      expect(urls.map((url) => url.searchParams.get("directory"))).toEqual([
+        "C:/projects/owner",
+        "C:/projects/owner",
+      ])
+      expect(axCodeClient.getDirectory()).toBe("C:/projects/other")
+    } finally {
+      fetchSpy.mockRestore()
+    }
+  })
+
   test("preserves Windows drive roots as absolute paths", () => {
     axCodeClient.setDirectory("c:/")
 

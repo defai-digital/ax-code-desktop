@@ -95,6 +95,35 @@ describe("session-worktree-store worktree routing", () => {
     expect(useSessionUIStore.getState().getDirectoryForSession("session-dir")).toBe("/repo/worktrees/feat-a")
   })
 
+  test("blocks a send before it reaches the runtime when the selected session's directory is missing", async () => {
+    const previousDirectory = axCodeClient.getDirectory()
+    axCodeClient.setDirectory("C:/projects/other")
+    useSessionUIStore.setState({ currentSessionId: "ses_unresolved" })
+    const shell = vi.fn().mockResolvedValue({ data: true })
+    const sdk = axCodeClient.getSdkClient()
+    const sdkSpy = vi.spyOn(sdk.session, "shell").mockImplementation(shell)
+
+    try {
+      await expect(
+        useSessionUIStore.getState().sendMessage(
+          "pwd",
+          "provider",
+          "model",
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          "shell",
+        ),
+      ).rejects.toThrow("Reopen the session from its project")
+      expect(shell).not.toHaveBeenCalled()
+    } finally {
+      sdkSpy.mockRestore()
+      axCodeClient.setDirectory(previousDirectory)
+    }
+  })
+
   test("setCurrentSession uses canonical cwd when valid", () => {
     const store = useSessionWorktreeStore.getState()
 

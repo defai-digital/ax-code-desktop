@@ -1,8 +1,8 @@
 {
   "schema": "ax-coder.ax-code-runtime.v1",
-  "version": "7.30.30",
+  "version": "7.31.10",
   "repository": "defai-digital/ax-code",
-  "releaseTag": "v7.30.30",
+  "releaseTag": "v7.31.10",
   "minisign": {
     "publicKey": "resources/keys/ax-minisign.pub",
     "keyId": "CF42FC69BEEF0EA5",
@@ -12,31 +12,31 @@
   "artifacts": {
     "darwin-arm64": {
       "filename": "ax-code-darwin-arm64.zip",
-      "size": 78386669,
-      "sha256": "318de5576b73d55c25cc809d17e00c99a62f0f81c95b890af64ea5f12fdb2998",
+      "size": 77832827,
+      "sha256": "062aca5b80f766285a3ad982d77aaff89b127e286b7b5cf4b82fc49dbd720369",
       "signatureSize": 377,
-      "signatureSha256": "7a019c39c716fa3a9dcc6992fa7edf96489e8f18c3fcfda43fce3fa1bbeb0739"
+      "signatureSha256": "3af17ae10a91f861d9832064142a0aa840afe17f00d9a12b9c1b63a91d2c3b86"
     },
     "linux-arm64": {
       "filename": "ax-code-linux-arm64.tar.gz",
-      "size": 85143511,
-      "sha256": "3629c847c7b1459e32dcc7bbcee49b356de7d3762abf585dfe105a15e131a7fe",
+      "size": 84658457,
+      "sha256": "17d1f46196e54457197ce3d61e15a291e29a02a9aeee4c94f2bf9219c0419dce",
       "signatureSize": 379,
-      "signatureSha256": "61d79987b09c82a355975f7cbadc123f8d463527e79e4758cce73fe80eb17d2b"
+      "signatureSha256": "bbcec49a337c7645f36972deb8bc6908dbd6a538de44a0b2d7a3055d503e1b54"
     },
     "linux-x64": {
       "filename": "ax-code-linux-x64.tar.gz",
-      "size": 86867388,
-      "sha256": "2c180246ccef280a546842b95455fbe7c370f7cdc476fcb58796b2900f2c86b6",
+      "size": 86512908,
+      "sha256": "5cf44098923336089fb8c0135cec61b098f3d5f2b64a4c2352108dd2b46c917d",
       "signatureSize": 377,
-      "signatureSha256": "6afb37c22fd06315c0e05df7657be3b2b558d9896a782ec8286c8fde5f612716"
+      "signatureSha256": "4d8684af9dfb272e5a20dfe3fcc50404988e018b236c096f61e495b119e3e736"
     },
     "win32-x64": {
       "filename": "ax-code-windows-x64.zip",
-      "size": 92760297,
-      "sha256": "b0ae1945dbabb7381daeddfbacc05b2f0b018e28896c0e70932c17f41e081bf2",
+      "size": 91456306,
+      "sha256": "8c8a59b0d0a5247b80b137f98e2fc02813c336a5e67e5a88d9c13c34a71555dd",
       "signatureSize": 376,
-      "signatureSha256": "4caa1b2ae60447ff5350e562a8ce8277337e93fdef9b0b261b3f6e93d5d446de"
+      "signatureSha256": "fa8bc2335c5ee53f104f4f89205a5739c88703f169a4f680fd3ad3126b709fa3"
     }
   }
 }
