@@ -15,6 +15,10 @@ All notable changes to this project will be documented in this file.
 - Send follow-up messages, slash commands and shell input to the session's own project, even if the active project changes during the send. Ask the user to reopen the session when its directory cannot be resolved, and keep the unsent text.
 - Keep Revert, Edit and rerun, Fork, and Copy visible beneath sent user messages on desktop.
 
+### Security
+
+- Pin the Windows packaging toolchain to cross-spawn 7.1.2 to address Windows command and argument injection advisories.
+
 ## [7.30.32] - 2026-11-24
 
 ### Changed
