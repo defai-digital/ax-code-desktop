@@ -621,6 +621,24 @@ describe("createSession passes directory", () => {
       expect.objectContaining({ id: "ses_scoped", directory: "/selected/project" }),
     )
   })
+
+  test("registers a created session without selecting it if the user navigated while it was pending", async () => {
+    const response = Promise.withResolvers<MockSessionCreateResult>()
+    mockScopedClient.session.create.mockReturnValueOnce(response.promise)
+    const { createSession, setActionRefs } = await import("./session-actions")
+    setActionRefs(mockSdk as unknown as AxCodeClient, createChildStores([]), () => "/current/project")
+    let stillOnDraft = true
+
+    const create = createSession("Desktop session", "/selected/project", null, () => stillOnDraft)
+    stillOnDraft = false
+    response.resolve({ data: { id: "ses_scoped", directory: "/selected/project" } })
+
+    await expect(create).resolves.toMatchObject({ id: "ses_scoped" })
+    expect(setCurrentSessionMock).not.toHaveBeenCalled()
+    expect(upsertSessionMock).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "ses_scoped", directory: "/selected/project" }),
+    )
+  })
 })
 
 describe("unarchiveSession", () => {

@@ -576,6 +576,7 @@ export async function createSession(
   title?: string,
   directoryOverride?: string | null,
   parentID?: string | null,
+  shouldSelect?: () => boolean,
 ): Promise<Session | null> {
   try {
     const directory = directoryOverride ?? dir()
@@ -615,7 +616,9 @@ export async function createSession(
     if (sessionDirectory) {
       registerSessionDirectory(storedSession.id, sessionDirectory)
     }
-    useSessionUIStore.getState().setCurrentSession(storedSession.id, sessionDirectory)
+    if (shouldSelect?.() ?? true) {
+      useSessionUIStore.getState().setCurrentSession(storedSession.id, sessionDirectory)
+    }
     // Optimistic add (load-bearing): the new session is navigated to
     // immediately, so it must appear in the sidebar before the
     // `session.created` event round-trips — the HTTP response can arrive

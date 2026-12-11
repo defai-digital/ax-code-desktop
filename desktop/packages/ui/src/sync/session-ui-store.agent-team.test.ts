@@ -85,7 +85,8 @@ describe("agent team send routing", () => {
   beforeEach(() => {
     sendMessage.mockClear()
     sendCommand.mockClear()
-    listCommands.mockClear()
+    listCommands.mockReset()
+    listCommands.mockImplementation(async (directory) => directory === "/proj" ? useCommandsStore.getState().commands : [])
     useAgentTeamStore.setState({ teamByDirectory: {}, coderMessageIds: [] })
     useWorkModeStore.setState({ modeByDirectory: {} })
   })
@@ -318,14 +319,11 @@ describe("agent team send routing", () => {
   })
 
   test("a slash command with a cold catalog loads the catalog before taking the directory lock", async () => {
-    // The catalog load takes the same lock; started from inside it, it waited on itself until it timed out.
     const heldDuringLoad: boolean[] = []
-    const loadCommands = vi.fn(async () => {
+    listCommands.mockImplementationOnce(async () => {
       heldDuringLoad.push(directoryLock.held)
-      useCommandsStore.setState({ commands: [{ name: "review" }] } as never)
-      return true
+      return [{ name: "review" }]
     })
-    useCommandsStore.setState({ commands: [], loadCommands } as never)
     useWorkModeStore.getState().setMode("/proj", "agent")
 
     await send("/review the API")
@@ -335,13 +333,12 @@ describe("agent team send routing", () => {
   })
 
   test("a catalog that failed to load before the lock is not loaded again inside it", async () => {
-    const loadCommands = vi.fn(async () => false)
-    useCommandsStore.setState({ commands: [], loadCommands } as never)
+    listCommands.mockRejectedValueOnce(new Error("offline"))
     useWorkModeStore.getState().setMode("/proj", "agent")
 
     await send("/review the API")
 
-    expect(loadCommands).toHaveBeenCalledOnce()
+    expect(listCommands).toHaveBeenCalledExactlyOnceWith("/proj")
     // A failed load still lets the server judge the command rather than sending it as text.
     expect(sendCommand).toHaveBeenCalledWith(expect.objectContaining({ command: "review" }))
   })
@@ -420,7 +417,6 @@ describe("agent team send routing", () => {
       content: "/deploy now",
       providerID: "alibaba",
       modelID: "qwen",
-      commandCatalogDirectory: "/other",
     })
 
     expect(sendCommand).not.toHaveBeenCalled()

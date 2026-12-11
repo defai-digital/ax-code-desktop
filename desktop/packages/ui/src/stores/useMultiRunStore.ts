@@ -145,21 +145,25 @@ export const useMultiRunStore = create<MultiRunStore>()(
             set({ error: "Select a project", isLoading: false })
             return null
           }
+          const directory = project.path
 
           // A run is an Agent prompt, but a prompt that is itself `/council` or `/arena` needs a
           // model that can call that tool. Ask before any session or worktree exists: a refusal at
           // send time left an empty run behind and put its error in the composer of the open chat.
+          const expandedPrompts: string[] = []
           for (let gi = 0; gi < groups.length; gi++) {
             const prompt = await useSnippetsStore
               .getState()
               .expandText(groups[gi].prompt)
               .catch(() => groups[gi].prompt)
+            expandedPrompts.push(prompt)
             for (const model of groups[gi].models) {
               const refusal = await workModeSendRefusalMessage({
                 content: prompt,
                 workMode: undefined,
                 providerID: model.providerID,
                 modelID: model.modelID,
+                commandCatalogDirectory: directory,
               })
               if (refusal) {
                 set({ error: groups.length > 1 ? `Group ${gi + 1}: ${refusal}` : refusal, isLoading: false })
@@ -167,8 +171,6 @@ export const useMultiRunStore = create<MultiRunStore>()(
               }
             }
           }
-
-          const directory = project.path
 
           const isGit = await checkIsGitRepository(directory)
           const shouldIsolateRuns = isGit && params.isolateRuns !== false
@@ -200,7 +202,7 @@ export const useMultiRunStore = create<MultiRunStore>()(
 
           for (let gi = 0; gi < groups.length; gi++) {
             const group = groups[gi]
-            const prompt = group.prompt
+            const prompt = expandedPrompts[gi]
 
             const modelCounts = new Map<string, number>()
             for (const model of group.models) {
@@ -354,15 +356,13 @@ export const useMultiRunStore = create<MultiRunStore>()(
           // how many prompts actually reached the server. Detaching this reported a full success while
           // a run whose send failed sat empty — its prompt gone, and only a console warning to show for
           // it, because the caller could not know.
-          const expandText = useSnippetsStore.getState().expandText
           const dispatchResults = await Promise.all(
             createdRuns.map(async (run) => {
               try {
-                const text = await expandText(run.prompt).catch(() => run.prompt)
                 await routeMessage({
                   sessionId: run.sessionId,
                   directory: run.worktreePath,
-                  content: text,
+                  content: run.prompt,
                   providerID: run.providerID,
                   modelID: run.modelID,
                   variant: run.variant,

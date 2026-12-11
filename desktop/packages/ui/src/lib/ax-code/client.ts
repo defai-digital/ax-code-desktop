@@ -338,6 +338,7 @@ class AxCodeService {
   private isolationWrites = new Map<string, { promise: Promise<{ mode: string; network: boolean } | null> }>()
   private scopedClients: Map<string, AxCodeClient> = new Map()
   private currentDirectory: string | undefined = undefined
+  private directoryRevision = 0
   private directoryContextBusy = false
   private directoryContextWaiters: Array<() => void> = []
   private listDirectoryInFlight: Map<string, Promise<FilesystemEntry[]>> = new Map()
@@ -473,6 +474,7 @@ class AxCodeService {
 
   // Set the current working directory for all API calls
   setDirectory(directory: string | undefined) {
+    this.directoryRevision += 1
     this.currentDirectory = this.normalizeCandidatePath(directory) ?? directory
   }
 
@@ -487,6 +489,7 @@ class AxCodeService {
       }
 
       const previousDirectory = this.currentDirectory
+      const revision = this.directoryRevision
       const scopedDirectory = this.normalizeCandidatePath(directory) ?? directory
       this.currentDirectory = scopedDirectory
       try {
@@ -495,7 +498,7 @@ class AxCodeService {
         // A project switch while this ran (setDirectory, or a session move) must
         // win: restoring here sent every later unscoped request back to the old
         // project.
-        if (this.currentDirectory === scopedDirectory) {
+        if (this.directoryRevision === revision) {
           this.currentDirectory = previousDirectory
         }
       }

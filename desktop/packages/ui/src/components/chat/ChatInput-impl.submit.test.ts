@@ -48,7 +48,7 @@ function createHarness(command: string, options: HarnessOptions = {}) {
   ]
   const draft = {
     open: options.draftOpen ?? true,
-    selectedProjectId: "project-a",
+    selectedProjectId: "project-a" as string | null,
     directoryOverride: "/projects/a",
     bootstrapPendingDirectory: null as string | null,
     pendingWorktreeRequestId: null as string | null,
@@ -376,6 +376,50 @@ describe("magic-command submit races", () => {
     expect(h.sent).not.toHaveBeenCalled()
     expect(h.toastError).toHaveBeenCalledWith("Cannot send message without an active session or draft")
     expect(h.storedDrafts.get(null)).toBe("/plan")
+  })
+
+  test("allows a draft command when the project registry fills in the same directory's project", async () => {
+    const h = createHarness("plan")
+    h.state.newSessionDraft.selectedProjectId = null
+    h.renderMagicPrompt.mockImplementationOnce(async () => {
+      h.state.newSessionDraft.selectedProjectId = "project-a"
+      return "Visible prompt"
+    })
+
+    await (await loadSubmit(h.dependencies))()
+
+    expect(h.sent).toHaveBeenCalledOnce()
+    expect(h.toastError).not.toHaveBeenCalled()
+  })
+
+  test("compacts the original session with its submitted model after switching projects", async () => {
+    const h = createHarness("compact", { sessionId: "session-a", draftOpen: false })
+    const summarize = vi.fn().mockResolvedValue({ data: true })
+    const scopedClient = vi.fn(() => ({ session: { summarize } }))
+    const globalClient = vi.fn(() => ({ session: { summarize } }))
+    const config = { currentProviderId: "provider-a", currentModelId: "model-a" }
+    h.dependencies.sessionActions.waitForConnectionOrThrow.mockImplementationOnce(async () => {
+      h.state.currentSessionId = "session-b"
+      config.currentProviderId = "provider-b"
+      config.currentModelId = "model-b"
+    })
+
+    const submit = await loadSubmit({
+      ...h.dependencies,
+      axCodeClient: { ...h.dependencies.axCodeClient, getScopedSdkClient: scopedClient, getSdkClient: globalClient },
+      useConfigStore: { getState: () => config },
+    })
+    await submit()
+
+    expect(scopedClient).toHaveBeenCalledExactlyOnceWith("/projects/a")
+    expect(globalClient).not.toHaveBeenCalled()
+    expect(summarize).toHaveBeenCalledExactlyOnceWith({
+      sessionID: "session-a",
+      directory: "/projects/a",
+      providerID: "provider-a",
+      modelID: "model-a",
+    })
+    expect(h.toastError).not.toHaveBeenCalled()
   })
 
   test("refuses an ordinary draft send when the target changed before dispatch", async () => {

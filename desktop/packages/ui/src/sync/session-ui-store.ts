@@ -165,31 +165,25 @@ function throwWorkModeRefusal(refusal: { message: string; reason: WorkModeBlocke
 }
 
 /**
- * How a slash command name stands against the runtime's command catalog. Commands are single-home
- * in useCommandsStore (SPEC-2026-08-30 S4.6) — the per-directory sync `command` slice is gone. The
- * store is not boot-loaded, so it is loaded lazily on the first slash-command send (its in-flight
- * dedup + TTL cache make repeat sends cheap).
+ * Resolve the command in the destination's catalog. Unscoped callers use the active commands
+ * store, which is loaded lazily.
  */
 async function resolveSlashCommand(
   name: string,
-  preloaded?: boolean,
   directoryCatalog?: DirectoryCommandCatalog,
 ): Promise<{ knownCommand: boolean; commandsLoaded: boolean; catalogLoadFailed: boolean }> {
   if (directoryCatalog !== undefined) {
-    // Another directory's own catalog, read for this send; null is a failed read, decided like a failed store load.
+    // A scoped read can be empty; null means the read failed.
     const commands = directoryCatalog ?? []
     return {
       knownCommand: commands.some((command) => command.name === name),
-      commandsLoaded: commands.length > 0,
+      commandsLoaded: directoryCatalog !== null,
       catalogLoadFailed: directoryCatalog === null,
     }
   }
   let storeCommands = useCommandsStore.getState().commands
   let catalogLoadFailed = false
-  if (preloaded !== undefined) {
-    // The caller already tried the load outside its directory lock; loading again inside it would wait on itself.
-    catalogLoadFailed = !preloaded && storeCommands.length === 0
-  } else if (storeCommands.length === 0) {
+  if (storeCommands.length === 0) {
     const loaded = await useCommandsStore.getState().loadCommands()
     storeCommands = useCommandsStore.getState().commands
     // A FAILED load (store still empty after awaiting) must not degrade a real slash command into
@@ -208,13 +202,13 @@ async function resolveSlashCommand(
 
 /** A directory's command catalog read through its own scoped client; null when the read failed. */
 type DirectoryCommandCatalog = readonly { name: string }[] | null
+type LoadCommandCatalog = () => Promise<DirectoryCommandCatalog>
 
-/**
- * The command catalog of a directory other than the active one. useCommandsStore holds the active project's only, so a
- * sender that targets another project (Quick Dispatch) would otherwise decide its slash commands by the wrong catalog.
- */
-const loadDirectoryCommandCatalog = (directory: string): Promise<DirectoryCommandCatalog> =>
-  axCodeClient.listCommands(directory).catch(() => null)
+// Admission and dispatch use the same catalog even if the user switches projects between them.
+function commandCatalogForSend(directory: string): LoadCommandCatalog {
+  let catalog: Promise<DirectoryCommandCatalog> | undefined
+  return () => (catalog ??= axCodeClient.listCommands(directory).catch(() => null))
+}
 
 interface WorkModeSendCheck {
   content: string
@@ -236,6 +230,7 @@ interface WorkModeSendCheck {
  */
 async function findWorkModeSendRefusal(
   input: WorkModeSendCheck,
+  loadCatalog = input.commandCatalogDirectory ? commandCatalogForSend(input.commandCatalogDirectory) : undefined,
 ): Promise<{ message: string; reason: WorkModeBlockedReason } | null> {
   if (input.inputMode === "shell") return null
   const model = { providerID: input.providerID, modelID: input.modelID }
@@ -249,8 +244,8 @@ async function findWorkModeSendRefusal(
     ? workModeRefusal(command, model, input.allowUnverifiedToolCalling, input.providers)
     : null
   if (!command || !refusal || input.commandCatalogDirectory === null) return null
-  const catalog = input.commandCatalogDirectory
-    ? await resolveSlashCommand(command, undefined, await loadDirectoryCommandCatalog(input.commandCatalogDirectory))
+  const catalog = loadCatalog
+    ? await resolveSlashCommand(command, await loadCatalog())
     : await resolveSlashCommand(command)
   return catalog.knownCommand || catalog.catalogLoadFailed ? refusal : null
 }
@@ -311,14 +306,12 @@ export function routeMessage(params: {
   workModeProviders?: ProviderWithModelList[]
   /**
    * The directory whose command catalog decides how a slash command is routed, for a sender that targets a project
-   * other than the active one (Quick Dispatch). Defaults to the active project's catalog in useCommandsStore.
+   * other than the active one (Quick Dispatch). Defaults to the destination directory.
    */
   commandCatalogDirectory?: string
+  loadCommandCatalog?: LoadCommandCatalog
 }): Promise<void> {
-  // Set when the command catalog was loaded before the directory lock was taken; see resolveSlashCommand.
-  let commandCatalogPreload: boolean | undefined
-  let directoryCommandCatalog: DirectoryCommandCatalog | undefined
-  const run = async (): Promise<void> => {
+  const run = async (directoryCommandCatalog?: DirectoryCommandCatalog): Promise<void> => {
     if (params.inputMode === "shell") {
       const dir = normalizePath(params.directory) ?? axCodeClient.getDirectory()
       const sdk = dir ? axCodeClient.getScopedSdkClient(dir) : axCodeClient.getSdkClient()
@@ -378,7 +371,6 @@ export function routeMessage(params: {
 
       const { knownCommand, commandsLoaded, catalogLoadFailed } = await resolveSlashCommand(
         cmdName,
-        commandCatalogPreload,
         directoryCommandCatalog,
       )
 
@@ -506,35 +498,19 @@ export function routeMessage(params: {
     })
   }
 
-  // The command catalog loads under the same directory lock this send takes, so a cold catalog is loaded first:
-  // loading it from inside the lock waited for the lock until it timed out.
+  // Resolve the destination catalog before dispatch. The active project's shared list can change while the
+  // send is queued for the directory lock.
   const mayRouteCommand =
     params.inputMode !== "shell" &&
     (params.content.trimStart().startsWith("/") || (params.workMode ?? DEFAULT_WORK_MODE) !== DEFAULT_WORK_MODE)
-  const catalogDirectory = params.commandCatalogDirectory
-  if (mayRouteCommand && catalogDirectory) {
-    return loadDirectoryCommandCatalog(catalogDirectory).then((catalog) => {
-      directoryCommandCatalog = catalog
-      return params.directory !== undefined ? axCodeClient.withDirectory(params.directory, run) : run()
-    })
+  const catalogDirectory = params.commandCatalogDirectory ?? normalizePath(params.directory)
+  const loadCatalog = params.loadCommandCatalog ?? (catalogDirectory ? commandCatalogForSend(catalogDirectory) : undefined)
+  const dispatch = (catalog?: DirectoryCommandCatalog) =>
+    params.directory ? axCodeClient.withDirectory(params.directory, () => run(catalog)) : run(catalog)
+  if (mayRouteCommand && loadCatalog) {
+    return loadCatalog().then(dispatch)
   }
-
-  if (params.directory !== undefined) {
-    const directory = params.directory
-    if (!mayRouteCommand || useCommandsStore.getState().commands.length > 0) {
-      return axCodeClient.withDirectory(directory, run)
-    }
-    return useCommandsStore
-      .getState()
-      .loadCommands()
-      .catch(() => false)
-      .then((loaded) => {
-        commandCatalogPreload = loaded
-        return axCodeClient.withDirectory(directory, run)
-      })
-  }
-
-  return run()
+  return dispatch()
 }
 
 type SendMessageOptions = {
@@ -947,6 +923,7 @@ const draftTargetKey = (draft: NewSessionDraftState): string =>
 // Resolving a pending worktree updates the draft object without changing its
 // lifetime. Opening or closing a draft invalidates sends waiting on that work.
 let draftLifecycleRevision = 0
+let draftCreateSequence = 0
 
 const normalizeSessionId = (sessionId?: string | null): string | null => {
   if (typeof sessionId !== "string") return null
@@ -1159,11 +1136,20 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
     let nextDirectory: string | null = null
     set((s) => {
       nextDirectory = normalizePath(target.directoryOverride ?? s.newSessionDraft.directoryOverride)
+      const projectId = target.projectId ?? target.selectedProjectId ?? s.newSessionDraft.selectedProjectId
+      if (
+        s.draftCreateInFlight &&
+        options?.force &&
+        (nextDirectory !== normalizePath(s.newSessionDraft.directoryOverride) ||
+          projectId !== s.newSessionDraft.selectedProjectId)
+      ) {
+        draftLifecycleRevision += 1
+      }
       const lost = normalizePath(s.newSessionDraft.lostTargetDirectory ?? null)
       return {
         newSessionDraft: {
           ...s.newSessionDraft,
-          selectedProjectId: target.projectId ?? target.selectedProjectId ?? s.newSessionDraft.selectedProjectId,
+          selectedProjectId: projectId,
           directoryOverride: target.directoryOverride ?? s.newSessionDraft.directoryOverride,
           // A person's explicit choice (force), or any move to another directory, ends the lost state.
           lostTargetDirectory: options?.force || lost !== nextDirectory ? null : s.newSessionDraft.lostTargetDirectory,
@@ -1475,7 +1461,6 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
     // ---- New session from draft ----
     if (startedFromDraft) {
       const draftRevision = draftLifecycleRevision
-      const draftTargetFolderId = draft.targetFolderId
       let draftDirectoryOverride = draft.bootstrapPendingDirectory ?? draft.directoryOverride ?? null
       const draftProjectId = draft.selectedProjectId ?? null
 
@@ -1498,18 +1483,31 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
         get().resolvePendingDraftWorktreeTarget(draft.pendingWorktreeRequestId, draftDirectoryOverride)
       }
 
-      // The target this send was admitted for. Retargeting a draft (the branch or project picker) keeps its revision.
+      // The branch or project picker can retarget a draft within the same lifecycle revision.
       const admittedTarget = draftTargetKey(get().newSessionDraft)
+      draftDirectoryOverride = normalizePath(
+        draftDirectoryOverride ?? useDirectoryStore.getState().currentDirectory ?? axCodeClient.getDirectory(),
+      )
+      const loadCatalog = draftDirectoryOverride ? commandCatalogForSend(draftDirectoryOverride) : undefined
+      const configAtSubmit = useConfigStore.getState()
+      const submittedAgent =
+        trimmedAgent ??
+        (composerOwnsActivatedDirectory(configAtSubmit.activeDirectoryKey, draftDirectoryOverride)
+          ? configAtSubmit.currentAgentName
+          : undefined)
 
       // Before the session exists: a refused send must leave the draft open and nothing behind.
-      const workModeRefusal = await findWorkModeSendRefusal({
-        content,
-        workMode: options?.workMode,
-        providerID,
-        modelID,
-        inputMode,
-        allowUnverifiedToolCalling: options?.allowUnverifiedToolCalling,
-      })
+      const workModeRefusal = await findWorkModeSendRefusal(
+        {
+          content,
+          workMode: options?.workMode,
+          providerID,
+          modelID,
+          inputMode,
+          allowUnverifiedToolCalling: options?.allowUnverifiedToolCalling,
+        },
+        loadCatalog,
+      )
       // The check can wait for the command catalog; the draft may have been replaced or retargeted meanwhile. That
       // comes first: a refusal worked out for the old target would be reported on the new one.
       const draftAfterCheck = get().newSessionDraft
@@ -1533,47 +1531,30 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
       const created = await get().createSession(draft.title, draftDirectoryOverride, draft.parentID ?? null)
       if (!created?.id) throw new Error("Failed to create session")
 
-      persistDraftTarget({
-        projectId: draftProjectId,
-        directory: normalizePath(draftDirectoryOverride ?? created.directory ?? null),
-      })
-
       const draftSyntheticParts = draft.syntheticParts
-      // Directory activation loads that project's saved model and can replace
-      // the one the user just picked. The prompt was submitted with these
-      // values; put them back before anything records the session selection.
-      const submittedProviderID = providerID
-      const submittedModelID = modelID
-      const submittedAgent = trimmedAgent
-      const activatedDirectory = normalizePath(draftDirectoryOverride ?? created.directory ?? null)
-      await activateConfigForDirectory(activatedDirectory)
-      // Activation awaits provider loading. If the user moved to another project
-      // during that wait, the setters would write this prompt's model into it.
-      if (composerOwnsActivatedDirectory(useConfigStore.getState().activeDirectoryKey, activatedDirectory)) {
-        restoreSubmittedComposerSelection(submittedProviderID, submittedModelID, submittedAgent, variant)
-      }
+      const createdDirectory = normalizePath(draftDirectoryOverride ?? created.directory ?? null)
+      let effectiveDraftAgent = submittedAgent
 
-      const configState = useConfigStore.getState()
-      const draftAgentName = configState.currentAgentName
-      const effectiveDraftAgent = submittedAgent ?? draftAgentName
+      // Session creation selects the result only while it still owns the draft. A background send
+      // must not activate another project's config or overwrite the current composer's selection.
+      if (get().currentSessionId === created.id) {
+        persistDraftTarget({ projectId: draftProjectId, directory: createdDirectory })
+        await activateConfigForDirectory(createdDirectory)
+        const config = useConfigStore.getState()
+        if (
+          get().currentSessionId === created.id &&
+          composerOwnsActivatedDirectory(config.activeDirectoryKey, createdDirectory)
+        ) {
+          restoreSubmittedComposerSelection(providerID, modelID, submittedAgent, variant)
+          effectiveDraftAgent ??= useConfigStore.getState().currentAgentName
+        }
+      }
       saveSessionSendSelection(created.id, {
-        providerID: submittedProviderID || configState.currentProviderId,
-        modelID: submittedModelID || configState.currentModelId,
+        providerID,
+        modelID,
         agent: effectiveDraftAgent,
         variant,
       })
-
-      const createdDirectory = normalizePath(draftDirectoryOverride ?? created.directory ?? null)
-
-      get().closeNewSessionDraft()
-      get().setCurrentSession(created.id, createdDirectory)
-
-      if (draftTargetFolderId) {
-        const scopeKey = draftDirectoryOverride || created.directory || null
-        if (scopeKey) {
-          useSessionFoldersStore.getState().addSessionToFolder(scopeKey, draftTargetFolderId, created.id)
-        }
-      }
 
       const mergedAdditionalParts = draftSyntheticParts?.length
         ? [...(additionalParts || []), ...draftSyntheticParts]
@@ -1615,6 +1596,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
           workMode: options?.workMode,
           allowUnverifiedToolCalling: options?.allowUnverifiedToolCalling,
           workModeAdmitted: true,
+          loadCommandCatalog: loadCatalog,
           files,
           additionalParts: mergedAdditionalParts?.map((p) => ({
             text: p.text,
@@ -1652,21 +1634,23 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
       throw new Error(WORK_SESSION_SEND_DISABLED)
     }
     const currentSessionDirectory = get().getDirectoryForSession(targetSessionId)
-    const commandCatalogDirectory =
-      currentSessionDirectory !== axCodeClient.getDirectory() ? currentSessionDirectory : undefined
+    const loadCatalog = currentSessionDirectory ? commandCatalogForSend(currentSessionDirectory) : undefined
     const effectiveAgent = trimmedAgent || sessionAgentSelection || configAgentName || undefined
 
     // Before the selection is saved or the message-sent notification goes out for a refused send.
     throwWorkModeRefusal(
-      await findWorkModeSendRefusal({
-        content,
-        workMode: options?.workMode,
-        providerID,
-        modelID,
-        inputMode,
-        allowUnverifiedToolCalling: options?.allowUnverifiedToolCalling,
-        commandCatalogDirectory,
-      }),
+      await findWorkModeSendRefusal(
+        {
+          content,
+          workMode: options?.workMode,
+          providerID,
+          modelID,
+          inputMode,
+          allowUnverifiedToolCalling: options?.allowUnverifiedToolCalling,
+          commandCatalogDirectory: currentSessionDirectory,
+        },
+        loadCatalog,
+      ),
     )
 
     if (!currentSessionDirectory) {
@@ -1712,8 +1696,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
     await routeMessage({
       sessionId: targetSessionId,
       directory: currentSessionDirectory,
-      commandCatalogDirectory:
-        currentSessionDirectory !== axCodeClient.getDirectory() ? currentSessionDirectory : commandCatalogDirectory ?? undefined,
+      loadCommandCatalog: loadCatalog,
       messageId: options?.messageId,
       agentTeam: options?.agentTeam,
       workMode: options?.workMode,
@@ -1741,7 +1724,12 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
   createSession: async (title, directoryOverride, parentID) => {
     const draft = get().newSessionDraft
     const revisionAtStart = draftLifecycleRevision
+    const createSequence = ++draftCreateSequence
     const targetFolderId = draft.targetFolderId
+    let stayedInDirectory = true
+    const unsubscribeDirectory = useDirectoryStore.subscribe((state, previous) => {
+      if (state.currentDirectory !== previous.currentDirectory) stayedInDirectory = false
+    })
     // Closing the draft leaves no draft and no selected session, so the chat container
     // opens a generic draft to keep the composer available. The flag tells that auto-open
     // this draft belongs to an in-flight create: it must not bump the lifecycle revision,
@@ -1749,6 +1737,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
     // this call either selects the created session or restores the draft.
     set({ draftCreateInFlight: true })
     get().closeNewSessionDraft()
+    const stillOwnsDraft = () => stayedInDirectory && draftLifecycleRevision === revisionAtStart + 1
 
     // The draft carries the project, parent session, folder and composed parts the user chose, and
     // it is closed before a request that can fail. Without putting it back, the retry starts a
@@ -1756,21 +1745,21 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
     // But only put it back when nothing replaced it: a draft opened while this request was in
     // flight belongs to a newer target, and restoring over it would silently overwrite it.
     const restoreDraft = () => {
-      if (draft?.open && draftLifecycleRevision === revisionAtStart + 1) {
+      if (draft?.open && stillOwnsDraft()) {
         set({ newSessionDraft: draft })
       }
     }
 
     try {
       const dir = directoryOverride ?? axCodeClient.getDirectory()
-      const session = await createSessionAction(title, dir, parentID ?? null)
+      const session = await createSessionAction(title, dir, parentID ?? null, stillOwnsDraft)
       if (!session) {
         restoreDraft()
         return null
       }
 
       if (targetFolderId) {
-        const scopeKey = directoryOverride || get().lastLoadedDirectory || session.directory
+        const scopeKey = directoryOverride || session.directory || dir
         if (scopeKey) {
           useSessionFoldersStore.getState().addSessionToFolder(scopeKey, targetFolderId, session.id)
         }
@@ -1780,10 +1769,11 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
     } catch (e) {
       console.error("[session-ui-store] createSession failed", e)
       restoreDraft()
-      set({ error: e instanceof Error ? e.message : String(e) })
+      if (stillOwnsDraft()) set({ error: e instanceof Error ? e.message : String(e) })
       return null
     } finally {
-      set({ draftCreateInFlight: false })
+      unsubscribeDirectory()
+      if (draftCreateSequence === createSequence) set({ draftCreateInFlight: false })
     }
   },
 

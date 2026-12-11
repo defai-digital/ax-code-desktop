@@ -12,6 +12,7 @@ const childState = {
 let currentDirectory = "/repo"
 
 const routeMessageMock = vi.fn(() => Promise.resolve())
+const expandTextMock = vi.fn(async (value: string) => value)
 
 type SessionUpdateArgs = { sessionID: string; directory?: string; metadata?: Record<string, unknown> }
 const defaultSessionUpdate = async (args: SessionUpdateArgs) => ({
@@ -174,7 +175,7 @@ vi.doMock("./useProjectsStore", () => ({
 vi.doMock("./useSnippetsStore", () => ({
   useSnippetsStore: {
     getState: () => ({
-      expandText: (value: string) => Promise.resolve(value),
+      expandText: expandTextMock,
     }),
   },
 }))
@@ -520,11 +521,38 @@ describe("useMultiRunStore dispatch", () => {
       } as never)
 
       expect(result?.sessionIds).toHaveLength(1)
+      expect(workModeSendRefusalMessageMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ commandCatalogDirectory: "/repo" }),
+      )
       expect(routeMessageMock).toHaveBeenCalledTimes(1)
       expect(routeMessageMock).toHaveBeenCalledWith(expect.objectContaining({ directory: "/repo" }))
     } finally {
       activeProjectId = "project-1"
       workModeSendRefusalMessageMock.mockImplementation(async () => null)
+    }
+  })
+
+  test("dispatches the exact snippet expansion checked before creating the runs", async () => {
+    const { useMultiRunStore } = await import("./useMultiRunStore")
+    expandTextMock.mockClear()
+    expandTextMock.mockResolvedValueOnce("List pending tasks").mockResolvedValue("Changed while creating")
+    routeMessageMock.mockClear()
+
+    try {
+      const result = await useMultiRunStore.getState().createMultiRun({
+        name: "Review",
+        isolateRuns: false,
+        groups: [{ prompt: "snippet", models: [{ providerID: "openai", modelID: "gpt-5" }] }],
+      })
+
+      expect(result?.startedRunCount).toBe(1)
+      expect(expandTextMock).toHaveBeenCalledExactlyOnceWith("snippet")
+      expect(workModeSendRefusalMessageMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ content: "List pending tasks" }),
+      )
+      expect(routeMessageMock).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ content: "List pending tasks" }))
+    } finally {
+      expandTextMock.mockImplementation(async (value) => value)
     }
   })
 

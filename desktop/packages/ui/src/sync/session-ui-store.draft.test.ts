@@ -1,14 +1,22 @@
-import { beforeEach, describe, expect, test, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 
 const createSessionAction = vi.fn()
 
 vi.mock("./session-actions", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./session-actions")>()
-  return { ...actual, createSession: (...args: unknown[]) => createSessionAction(...args) }
+  return {
+    ...actual,
+    createSession: (...args: unknown[]) => createSessionAction(...args),
+    optimisticSend: (input: { send: (messageId: string) => Promise<void> }) => input.send("msg_optimistic"),
+  }
 })
 
 const { useSessionUIStore, getNewSessionDraftRevision } = await import("./session-ui-store")
 const { useCommandsStore } = await import("@/stores/useCommandsStore")
+const { useConfigStore } = await import("@/stores/useConfigStore")
+const { axCodeClient } = await import("@/lib/ax-code/client")
+const { useSessionFoldersStore } = await import("@/stores/useSessionFoldersStore")
+const { useDirectoryStore } = await import("@/stores/useDirectoryStore")
 
 // The composer's submit: the mode its chip showed travels with the send.
 const composerSend = (content: string, workMode?: "agent" | "council" | "arena") =>
@@ -48,6 +56,7 @@ describe("createSession draft rollback", () => {
       error: null,
     })
   })
+  afterEach(() => vi.restoreAllMocks())
 
   test("puts the draft back when the session could not be created", async () => {
     // The draft carries the project, parent session and folder the user chose and is closed before
@@ -158,6 +167,113 @@ describe("createSession draft rollback", () => {
     expect(current?.directoryOverride).toBe("/proj-c")
   })
 
+  test("keeps an explicitly retargeted draft when the original create fails", async () => {
+    let resolveCreate!: (value: null) => void
+    createSessionAction.mockReturnValueOnce(new Promise((resolve) => {
+      resolveCreate = resolve
+    }))
+    const create = useSessionUIStore.getState().createSession("compose", "/proj-b")
+    useSessionUIStore.getState().openNewSessionDraft({ preserveLifecycleRevision: true })
+    useSessionUIStore.getState().setNewSessionDraftTarget({ directoryOverride: "/proj-c" }, { force: true })
+
+    resolveCreate(null)
+    await expect(create).resolves.toBeNull()
+    expect(useSessionUIStore.getState().newSessionDraft).toMatchObject({ open: true, directoryOverride: "/proj-c" })
+  })
+
+  test("keeps the newer create in flight when an older one finishes", async () => {
+    const firstResponse = Promise.withResolvers<null>()
+    const secondResponse = Promise.withResolvers<null>()
+    createSessionAction.mockReturnValueOnce(firstResponse.promise).mockReturnValueOnce(secondResponse.promise)
+    const first = useSessionUIStore.getState().createSession("first", "/proj-b")
+    useSessionUIStore.getState().openNewSessionDraft({ directoryOverride: "/proj-c" })
+    const second = useSessionUIStore.getState().createSession("second", "/proj-c")
+
+    firstResponse.resolve(null)
+    await first
+    expect(useSessionUIStore.getState().draftCreateInFlight).toBe(true)
+
+    secondResponse.resolve(null)
+    await second
+    expect(useSessionUIStore.getState().draftCreateInFlight).toBe(false)
+    expect(useSessionUIStore.getState().newSessionDraft).toMatchObject({ open: true, directoryOverride: "/proj-c" })
+  })
+
+  test.each(["/proj-c", "/proj-b"])(
+    "switching projects and ending on %s supersedes the pending create's selection",
+    async (finalDirectory) => {
+      const previousDirectory = useDirectoryStore.getState().currentDirectory
+      const response = Promise.withResolvers<void>()
+      const select = vi.fn()
+      createSessionAction.mockImplementationOnce(async (_title, _directory, _parent, shouldSelect: () => boolean) => {
+        await response.promise
+        if (shouldSelect()) select()
+        return { id: "ses_created", directory: "/proj-b" }
+      })
+      useDirectoryStore.setState({ currentDirectory: "/proj-b" })
+
+      try {
+        const create = useSessionUIStore.getState().createSession("compose", "/proj-b")
+        useDirectoryStore.setState({ currentDirectory: "/proj-c" })
+        useDirectoryStore.setState({ currentDirectory: finalDirectory })
+        response.resolve()
+        await expect(create).resolves.toMatchObject({ id: "ses_created" })
+        expect(select).not.toHaveBeenCalled()
+      } finally {
+        useDirectoryStore.setState({ currentDirectory: previousDirectory })
+      }
+    },
+  )
+
+  test("files the created session under its own directory when the draft has no directory override", async () => {
+    const add = vi.spyOn(useSessionFoldersStore.getState(), "addSessionToFolder").mockImplementation(() => {})
+    const previousDirectory = axCodeClient.getDirectory()
+    axCodeClient.setDirectory("/proj-b")
+    useSessionUIStore.setState({ lastLoadedDirectory: "/proj-c" })
+    createSessionAction.mockResolvedValueOnce({ id: "ses_created", directory: "/proj-b" })
+
+    try {
+      await useSessionUIStore.getState().createSession("compose")
+      expect(add).toHaveBeenCalledExactlyOnceWith("/proj-b", "folder-1", "ses_created")
+    } finally {
+      axCodeClient.setDirectory(previousDirectory)
+      useSessionUIStore.setState({ lastLoadedDirectory: null })
+    }
+  })
+
+  test("sends to the created session without replacing a newer draft or taking its agent", async () => {
+    let resolveCreate!: (value: { id: string; directory: string }) => void
+    createSessionAction.mockReturnValueOnce(new Promise((resolve) => {
+      resolveCreate = resolve
+    }))
+    const activate = vi.spyOn(useConfigStore.getState(), "activateDirectory").mockResolvedValue(undefined)
+    const config = useConfigStore.getState()
+    const send = vi.spyOn(axCodeClient, "sendMessage").mockResolvedValue("msg_created")
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json({ status: "ready", error: null }),
+    )
+    useConfigStore.setState({ activeDirectoryKey: "/proj-b", currentAgentName: "build" })
+
+    try {
+      const submit = composerSend("hello", "agent")
+      await vi.waitFor(() => expect(createSessionAction).toHaveBeenCalledOnce())
+      useSessionUIStore.getState().openNewSessionDraft({ directoryOverride: "/proj-c" })
+      useConfigStore.setState({ activeDirectoryKey: "/proj-c", currentAgentName: "plan" })
+      activate.mockClear()
+      resolveCreate({ id: "ses_created", directory: "/proj-b" })
+
+      await submit
+      expect(send).toHaveBeenCalledWith(expect.objectContaining({ id: "ses_created", directory: "/proj-b", agent: "build" }))
+      expect(useSessionUIStore.getState().currentSessionId).toBeNull()
+      expect(useSessionUIStore.getState().newSessionDraft).toMatchObject({ open: true, directoryOverride: "/proj-c" })
+      expect(activate).not.toHaveBeenCalled()
+    } finally {
+      activate.mockRestore()
+      send.mockRestore()
+      useConfigStore.setState({ activeDirectoryKey: config.activeDirectoryKey, currentAgentName: config.currentAgentName })
+    }
+  })
+
   test("sendMessage rejects a stale draft revision instead of sending to the new draft's target", async () => {
     const revision = getNewSessionDraftRevision()
     useSessionUIStore.getState().openNewSessionDraft({ directoryOverride: "/proj-c" })
@@ -192,27 +308,51 @@ describe("createSession draft rollback", () => {
 
   test("an explicit /council waits for the command catalog and is refused before the session is created", async () => {
     // With the catalog not loaded yet the refusal used to be left to routeMessage, after the create.
-    const loadCommands = vi.fn(async () => {
-      useCommandsStore.setState({ commands: [{ name: "council" }] } as never)
-      return true
-    })
-    useCommandsStore.setState({ commands: [], loadCommands } as never)
+    const listCommands = vi.spyOn(axCodeClient, "listCommands").mockResolvedValue([{ name: "council" }])
 
     await expect(composerSend("/council rate the API", "agent")).rejects.toThrow("Council needs a non-CLI model")
 
-    expect(loadCommands).toHaveBeenCalledTimes(1)
+    expect(listCommands).toHaveBeenCalledExactlyOnceWith("/proj-b")
     expect(createSessionAction).not.toHaveBeenCalled()
     expect(useSessionUIStore.getState().newSessionDraft?.open).toBe(true)
   })
 
+  test("refuses a draft command offered by its target even when the active catalog lacks it", async () => {
+    useCommandsStore.setState({ commands: [{ name: "review" }] })
+    const list = vi.spyOn(axCodeClient, "listCommands").mockResolvedValue([{ name: "council" }])
+    try {
+      await expect(composerSend("/council rate the API", "agent")).rejects.toThrow("Council needs a non-CLI model")
+      expect(list).toHaveBeenCalledExactlyOnceWith("/proj-b")
+      expect(createSessionAction).not.toHaveBeenCalled()
+    } finally {
+      list.mockRestore()
+    }
+  })
+
+  test("routes an admitted draft using the catalog that admitted it", async () => {
+    const list = vi.spyOn(axCodeClient, "listCommands")
+      .mockResolvedValueOnce([{ name: "review" }])
+      .mockResolvedValue([{ name: "council" }])
+    const send = vi.spyOn(axCodeClient, "sendMessage").mockResolvedValue("msg_created")
+    const sendCommand = vi.spyOn(axCodeClient, "sendCommand").mockResolvedValue("msg_created")
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json({ status: "ready", error: null }),
+    )
+    createSessionAction.mockResolvedValueOnce({ id: "ses_created", directory: "/proj-b" })
+
+    await composerSend("/council rate the API", "agent")
+
+    expect(list).toHaveBeenCalledExactlyOnceWith("/proj-b")
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ id: "ses_created", text: "/council rate the API" }))
+    expect(sendCommand).not.toHaveBeenCalled()
+  })
+
   // A CLI model makes /council wait for the catalog; a catalog without it lets the send go on as plain text.
   const sendWhileCatalogLoads = (duringWait: () => void, options: Record<string, unknown> = {}) => {
-    const loadCommands = vi.fn(async () => {
+    vi.spyOn(axCodeClient, "listCommands").mockImplementation(async () => {
       duringWait()
-      useCommandsStore.setState({ commands: [{ name: "review" }] } as never)
-      return true
+      return [{ name: "review" }]
     })
-    useCommandsStore.setState({ commands: [], loadCommands } as never)
     return useSessionUIStore
       .getState()
       .sendMessage(
@@ -246,12 +386,10 @@ describe("createSession draft rollback", () => {
 
   test("a retarget during the catalog wait is reported instead of the old target's work-mode refusal", async () => {
     useSessionUIStore.setState({ newSessionDraft: { ...draft(), bootstrapPendingDirectory: null } as never })
-    const loadCommands = vi.fn(async () => {
+    vi.spyOn(axCodeClient, "listCommands").mockImplementation(async () => {
       useSessionUIStore.getState().setNewSessionDraftTarget({ directoryOverride: "/proj-c" }, { preserveWorkMode: true })
-      useCommandsStore.setState({ commands: [{ name: "council" }] } as never)
-      return true
+      return [{ name: "council" }]
     })
-    useCommandsStore.setState({ commands: [], loadCommands } as never)
 
     await expect(composerSend("/council rate the API", "agent")).rejects.toThrow("The draft's target changed before the message was sent")
     expect(createSessionAction).not.toHaveBeenCalled()

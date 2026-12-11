@@ -2034,8 +2034,9 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({ onOpenSettings, scrollTo
         normalizePath(liveDraft.bootstrapPendingDirectory ?? null) ??
         normalizePath(liveDraft.directoryOverride ?? null)
       return (
-        (liveDraft.selectedProjectId ?? null) === capturedDraftTarget.projectId &&
-        liveDirectory === capturedDraftTarget.directory
+        liveDirectory === capturedDraftTarget.directory &&
+        ((liveDraft.selectedProjectId ?? null) === capturedDraftTarget.projectId ||
+          (capturedDraftTarget.projectId === null && liveDirectory !== null))
       )
     }
     const assertDraftTargetCurrent = () => {
@@ -2092,13 +2093,16 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({ onOpenSettings, scrollTo
       } else if (commandName === "compact" && currentSessionId) {
         releaseConsumedComposerState()
         try {
+          const directory =
+            useSessionUIStore.getState().getDirectoryForSession(currentSessionId) ?? currentDirectory ?? undefined
+          const { currentProviderId, currentModelId } = useConfigStore.getState()
           await sessionActions.waitForConnectionOrThrow()
-          const sdk = axCodeClient.getSdkClient()
-          const configState = useConfigStore.getState()
+          const sdk = directory ? axCodeClient.getScopedSdkClient(directory) : axCodeClient.getSdkClient()
           const result = await sdk.session.summarize({
             sessionID: currentSessionId,
-            modelID: configState.currentModelId || "",
-            providerID: configState.currentProviderId || "",
+            directory,
+            modelID: currentModelId || "",
+            providerID: currentProviderId || "",
           })
           // The generated SDK resolves with `{ error }` instead of throwing, so without
           // this a rejected summarize cleared the composer and reported success.

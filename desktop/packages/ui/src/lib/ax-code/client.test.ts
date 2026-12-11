@@ -275,6 +275,27 @@ describe("scoped client cache", () => {
 })
 
 describe("withDirectory queue resilience", () => {
+  test("keeps the scoped project when the user selects it during an in-flight operation", async () => {
+    const previousDirectory = axCodeClient.getDirectory()
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    axCodeClient.setDirectory("/old-project")
+    const scoped = axCodeClient.withDirectory("/scoped-project", async () => {
+      entered.resolve()
+      await release.promise
+    })
+
+    try {
+      await entered.promise
+      axCodeClient.setDirectory("/scoped-project")
+      release.resolve()
+      await scoped
+      expect(axCodeClient.getDirectory()).toBe("/scoped-project")
+    } finally {
+      axCodeClient.setDirectory(previousDirectory)
+    }
+  })
+
   test("a project switch made while a scoped call runs is not rolled back", async () => {
     axCodeClient.setDirectory("/old-project")
     let release = () => {}
