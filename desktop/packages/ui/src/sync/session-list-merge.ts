@@ -37,9 +37,9 @@ export function mergeSessionListPage<T extends SessionListEntry>(
     listed.add(session.id)
     const currentEntry = currentById.get(session.id)
     if (!currentEntry) {
-      // It existed when the request went out and is gone now: the session was deleted or
-      // archived while the page was in flight, so the page's copy is stale.
-      if (knownBeforeRequest?.has(session.id) || removedDuringRequest?.has(session.id)) {
+      // Cache eviction also removes a row locally. Only an explicit removal
+      // invalidates the page's copy.
+      if (removedDuringRequest?.has(session.id)) {
         continue
       }
       merged.push(session)

@@ -36,6 +36,7 @@ import { registerSessionDirectory } from "./sync-refs"
 import { isSyntheticPart } from "@/lib/messages/synthetic"
 import { materializeSessionSnapshots } from "./materialization"
 import { retainSessionLoad } from "./session-load-cache"
+import { noteRemovalDuringSessionListRefresh, trackOptimisticSessionListRemoval } from "./session-list-loader"
 import { serverSessionStatusStamp } from "./session-status-events"
 import { stripMessageDiffSnapshots } from "./sanitize"
 import { sessionEvents } from "@/lib/sessionEvents"
@@ -476,6 +477,7 @@ function moveSessionLocalState(sessionId: string, sourceDirectory: string | unde
     ...(movedQuestion ? { question: { ...state.question, [sessionId]: movedQuestion } } : {}),
   }))
 
+  noteRemovalDuringSessionListRefresh(sourceStore, sessionId)
   sourceStore.setState((state) => {
     const nextPart = state.part.without((movedMessages ?? []).map((message) => message.id))
 
@@ -634,8 +636,7 @@ export async function createSession(
 }
 
 /** Optimistically remove a session from the child store list. Returns the removed session for rollback. */
-function optimisticRemoveSession(sessionId: string, directory?: string): Session | null {
-  const store = getDirectoryStore(directory)
+function optimisticRemoveSession(store: ReturnType<typeof getDirectoryStore>, sessionId: string): Session | null {
   const current = store.getState()
   const sessions = [...current.session]
   const result = Binary.search(sessions, sessionId, (s) => s.id)
@@ -695,20 +696,18 @@ function assertSessionCallSucceeded(
 export async function deleteSession(sessionId: string, options?: { notify?: boolean }): Promise<boolean> {
   const sessionDirectory = getSessionDirectory(sessionId)
   // Remove from UI immediately, rollback on error
-  let removed = optimisticRemoveSession(sessionId, sessionDirectory)
+  const sessionStore = getDirectoryStore(sessionDirectory)
+  let removedStore = sessionStore
+  let removed = optimisticRemoveSession(sessionStore, sessionId)
   let removedFromDir: string | null = removed ? (sessionDirectory ?? null) : null
 
   // If the session wasn't in the resolved directory (e.g. archived session
   // whose original child store was disposed), search all child stores.
   if (!removed && _childStores) {
     for (const [dir, store] of _childStores.children.entries()) {
-      const current = store.getState()
-      const sessions = [...current.session]
-      const result = Binary.search(sessions, sessionId, (s) => s.id)
-      if (result.found) {
-        removed = sessions[result.index]
-        sessions.splice(result.index, 1)
-        store.setState({ session: sessions })
+      removed = optimisticRemoveSession(store, sessionId)
+      if (removed) {
+        removedStore = store
         removedFromDir = dir
         break
       }
@@ -720,6 +719,10 @@ export async function deleteSession(sessionId: string, options?: { notify?: bool
   if (clearedCurrentSelection) {
     ui.setCurrentSession(null)
   }
+  const finishRemoval = trackOptimisticSessionListRemoval(sessionStore, sessionId)
+  const finishFallbackRemoval =
+    removedStore !== sessionStore ? trackOptimisticSessionListRemoval(removedStore, sessionId) : undefined
+  let confirmed = false
   try {
     // Bulk delete sends one request per session and can exceed the runtime's rate limit.
     const deleteScoped = () =>
@@ -743,6 +746,7 @@ export async function deleteSession(sessionId: string, options?: { notify?: bool
     if (!isMissingSessionResponse(result, sessionId)) {
       assertSessionCallSucceeded(result, "deleteSession")
     }
+    confirmed = true
     // Optimistic removal (load-bearing): hard-delete callers (confirm dialog,
     // bulk delete) have no pendingRemoval undo window, so this post-success
     // write is the only guaranteed instant sidebar update — a dropped
@@ -767,6 +771,9 @@ export async function deleteSession(sessionId: string, options?: { notify?: bool
       useSessionUIStore.getState().setCurrentSession(sessionId, sessionDirectory)
     }
     return false
+  } finally {
+    finishRemoval(confirmed)
+    finishFallbackRemoval?.(confirmed)
   }
 }
 
@@ -778,12 +785,15 @@ export async function archiveSession(
   // child store was never loaded. Keep its directory ahead of the current project.
   const sessionDirectory =
     useSessionUIStore.getState().getDirectoryForSession(sessionId) || normalizeProjectPath(options?.directoryHint) || dir()
-  const removed = optimisticRemoveSession(sessionId, sessionDirectory)
+  const sessionStore = getDirectoryStore(sessionDirectory)
+  const removed = optimisticRemoveSession(sessionStore, sessionId)
   const ui = useSessionUIStore.getState()
   const clearedCurrentSelection = ui.currentSessionId === sessionId
   if (clearedCurrentSelection) {
     ui.setCurrentSession(null)
   }
+  const finishRemoval = trackOptimisticSessionListRemoval(sessionStore, sessionId)
+  let confirmed = false
   try {
     const archivedAt = Date.now()
     // Bulk archive sends one request per session and can exceed the runtime's rate limit.
@@ -796,11 +806,13 @@ export async function archiveSession(
     )
     // Another delete may already have removed this session. Do not restore it
     // as a ghost row or manufacture an archived record for a missing session.
-    if (isMissingSessionResponse(result, sessionId)) {
+    const alreadyGone = isMissingSessionResponse(result, sessionId)
+    if (!alreadyGone) assertSessionCallSucceeded(result, "archiveSession")
+    confirmed = true
+    if (alreadyGone) {
       useGlobalSessionsStore.getState().removeSessions([sessionId])
       return true
     }
-    assertSessionCallSucceeded(result, "archiveSession")
     // Optimistic bucket move (load-bearing): hard-archive callers (confirm
     // dialog, bulk archive) have no pendingRemoval undo window, so this
     // post-success write is the instant sidebar update; the
@@ -824,6 +836,8 @@ export async function archiveSession(
       useSessionUIStore.getState().setCurrentSession(sessionId, sessionDirectory)
     }
     return false
+  } finally {
+    finishRemoval(confirmed)
   }
 }
 

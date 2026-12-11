@@ -929,6 +929,7 @@ async function resyncDirectoryAfterReconnect(
           const archived = Boolean(nextSession.time?.archived)
 
           if (archived) {
+            noteRemovalDuringSessionListRefresh(store, nextSession.id)
             if (sessionIndex >= 0) {
               sessions = state.session.filter((item) => item.id !== nextSession.id)
               if (!nextSession.parentID) sessionTotal = Math.max(0, sessionTotal - 1)

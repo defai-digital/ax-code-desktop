@@ -692,6 +692,7 @@ describe("session mutations treat an SDK error response as a failure", () => {
     sessionCalls.length = 0
     toastErrorMock.mockClear()
     removeSessionsMock.mockClear()
+    archiveSessionsMock.mockClear()
     markSessionAbortedMock.mockClear()
   })
 
@@ -724,6 +725,73 @@ describe("session mutations treat an SDK error response as a failure", () => {
     expect(toastErrorMock).toHaveBeenCalledWith("Failed to delete session", {
       id: "session-action-delete-failed",
     })
+  })
+
+  test.each(["delete", "archive"] as const)(
+    "%s stops overlapping list reads from restoring a session the directory has never listed",
+    async (action) => {
+      const directory = "/test/project"
+      const session = { id: "session-a", directory, time: { created: 1, updated: 1 } } as Session
+      const store = createStore({})
+      store.setState({ status: "complete", session: [] })
+      const firstPage = Promise.withResolvers<{ data: Session[] }>()
+      const secondPage = Promise.withResolvers<{ data: Session[] }>()
+      const list = vi.fn().mockReturnValueOnce(firstPage.promise).mockReturnValueOnce(secondPage.promise)
+      const sdk = { session: { list } } as unknown as AxCodeClient
+      const { refreshDirectorySessionList } = await import("./session-list-loader")
+      const refresh = () => refreshDirectorySessionList({ sdk, directory, store })
+      const removal = Promise.withResolvers<{ data: true | Session }>()
+      const method = action === "delete" ? mockScopedClient.session.delete : mockScopedClient.session.update
+      method.mockReturnValueOnce(removal.promise as never)
+      const actions = await import("./session-actions")
+      actions.setActionRefs(mockSdk as unknown as AxCodeClient, createChildStores([[directory, store]]), () => directory)
+
+      const beforeRemoval = refresh()
+      const pending = action === "delete" ? actions.deleteSession(session.id) : actions.archiveSession(session.id)
+      const duringRemoval = refresh()
+      firstPage.resolve({ data: [session] })
+      await beforeRemoval
+      const whilePending = store.getState().session
+      removal.resolve({ data: action === "delete" ? true : session })
+      await expect(pending).resolves.toBe(true)
+      secondPage.resolve({ data: [session] })
+      await duringRemoval
+
+      expect(whilePending).toEqual([])
+      expect(store.getState().session).toEqual([])
+      // A new request can discover a later unarchive.
+      list.mockResolvedValueOnce({ data: [session] })
+      await refresh()
+      expect(store.getState().session).toEqual([session])
+    },
+  )
+
+  test.each(["before", "after"])("a list read resolving %s a failed archive discovers an uncached session", async (order) => {
+    const directory = "/test/project"
+    const session = { id: "session-a", directory, time: { created: 1, updated: 1 } } as Session
+    const store = createStore({})
+    store.setState({ status: "complete", session: [] })
+    const response = Promise.withResolvers<{ data: Session[] }>()
+    const sdk = { session: { list: () => response.promise } } as unknown as AxCodeClient
+    const removal = Promise.withResolvers<{ error: { message: string } }>()
+    mockScopedClient.session.update.mockReturnValueOnce(removal.promise as never)
+    const { archiveSession, setActionRefs } = await import("./session-actions")
+    const { refreshDirectorySessionList } = await import("./session-list-loader")
+    setActionRefs(mockSdk as unknown as AxCodeClient, createChildStores([[directory, store]]), () => directory)
+    const pending = refreshDirectorySessionList({ sdk, directory, store })
+    const archive = archiveSession(session.id, { notify: false })
+    if (order === "before") {
+      response.resolve({ data: [session] })
+      await pending
+      expect(store.getState().session).toEqual([])
+    }
+
+    removal.resolve({ error: { message: "offline" } })
+    await expect(archive).resolves.toBe(false)
+    response.resolve({ data: [session] })
+    await pending
+
+    expect(store.getState().session).toEqual([session])
   })
 
   test.each(["delete", "archive"] as const)(

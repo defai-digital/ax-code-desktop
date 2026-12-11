@@ -2,7 +2,8 @@ import type { AxCodeClient, Session } from "@defai-digital/ax-code-sdk/v2/client
 import { describe, expect, test, vi } from "vitest"
 import { ChildStoreManager } from "./child-store"
 import { createEventRoutingIndex } from "./event-routing"
-import { refreshDirectorySessionList } from "./session-list-loader"
+import { noteRemovalDuringSessionListRefresh, refreshDirectorySessionList } from "./session-list-loader"
+import { handleEvent } from "./sync-context-impl"
 import { retainSessionLoad } from "./session-load-cache"
 import { retry } from "./retry"
 
@@ -110,6 +111,7 @@ describe("refreshDirectorySessionList", () => {
   test("does not count a root session deleted while the request is in flight", async () => {
     const { store, list, refresh } = setup()
     list.mockImplementationOnce(async () => {
+      noteRemovalDuringSessionListRefresh(store, session.id)
       store.setState({ session: [], sessionTotal: 0 })
       return { data: [session] }
     })
@@ -131,6 +133,70 @@ describe("refreshDirectorySessionList", () => {
 
     expect(store.getState().session).toEqual([session])
     expect(store.getState().sessionTotal).toBe(1)
+  })
+
+  test("a newer page can remove a row that only the older overlapping page supplied", async () => {
+    const { manager, store, list, refresh } = setup()
+    store.setState({ status: "complete" })
+    const removed = { ...session, id: "removed" }
+    const created = { ...session, id: "created" }
+    const older = Promise.withResolvers<{ data: Session[] }>()
+    const newer = Promise.withResolvers<{ data: Session[] }>()
+    list.mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise)
+
+    const first = refresh()
+    const second = refresh()
+    handleEvent("/repo", { type: "session.created", properties: { info: created } }, manager, createEventRoutingIndex())
+    older.resolve({ data: [session, removed] })
+    await first
+    expect(store.getState().session).toEqual([created, removed, session])
+    newer.resolve({ data: [session] })
+    await second
+
+    expect(store.getState().session).toEqual([created, session])
+    expect(store.getState().sessionTotal).toBe(2)
+  })
+
+  test("a newer overlapping page can restore a row omitted from the older page", async () => {
+    const { store, list, refresh } = setup()
+    const other = { ...session, id: "other" }
+    store.setState({ status: "complete", session: [other, session], sessionTotal: 2 })
+    const older = Promise.withResolvers<{ data: Session[] }>()
+    const newer = Promise.withResolvers<{ data: Session[] }>()
+    list.mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise)
+
+    const first = refresh()
+    const second = refresh()
+    older.resolve({ data: [other] })
+    await first
+    expect(store.getState().session).toEqual([other])
+    newer.resolve({ data: [other, session] })
+    await second
+
+    expect(store.getState().session).toEqual([other, session])
+    expect(store.getState().sessionTotal).toBe(2)
+  })
+
+  test("restores a root that the event cache evicted while the root page was in flight", async () => {
+    const { manager, store, list, refresh } = setup()
+    const roots = [
+      { ...session, id: "a-root" },
+      ...Array.from({ length: 49 }, (_, index) => ({ ...session, id: `root-${String(index).padStart(2, "0")}` })),
+    ]
+    store.setState({ status: "complete", session: roots, sessionTotal: roots.length })
+    const response = Promise.withResolvers<{ data: Session[] }>()
+    list.mockReturnValueOnce(response.promise)
+    const pending = refresh()
+
+    const child = { ...session, id: "z-child", parentID: roots[1].id }
+    handleEvent("/repo", { type: "session.created", properties: { info: child } }, manager, createEventRoutingIndex())
+    expect(store.getState().session).not.toContain(roots[0])
+
+    response.resolve({ data: roots })
+    await pending
+
+    expect(store.getState().session).toEqual([...roots, child])
+    expect(store.getState().sessionTotal).toBe(roots.length)
   })
 
   test("keeps an event field change that leaves the session timestamp unchanged", async () => {
@@ -218,7 +284,6 @@ describe("refreshDirectorySessionList", () => {
   })
 
   test("does not insert a previously unknown row removed by an event during the request", async () => {
-    const { handleEvent } = await import("./sync-context-impl")
     const { manager, store, list, refresh } = setup()
     const removed = { ...session, id: "unseen" }
     const response = Promise.withResolvers<{ data: Session[] }>()
@@ -242,7 +307,6 @@ describe("refreshDirectorySessionList", () => {
   })
 
   test("a stale archive event leaves an active session's pending content read intact", async () => {
-    const { handleEvent } = await import("./sync-context-impl")
     const { manager, store } = setup()
     const active = { ...session, time: { ...session.time, updated: 300 } }
     store.setState({ session: [active] })

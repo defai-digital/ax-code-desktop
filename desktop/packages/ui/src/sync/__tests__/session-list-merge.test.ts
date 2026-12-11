@@ -49,9 +49,8 @@ describe("mergeSessionListPage", () => {
 
   test("does not resurrect a session deleted while the page was in flight", () => {
     // The page was read before the delete; the session is gone from the current store.
-    const knownBeforeRequest = new Map([["ses_gone", session("ses_gone", undefined, 10)]])
     const merged = mergeSessionListPage([session("ses_gone", undefined, 10), session("ses_ok", undefined, 10)], [], {
-      knownBeforeRequest,
+      removedDuringRequest: new Set(["ses_gone"]),
     })
 
     expect(merged.map((entry) => entry.id)).toEqual(["ses_ok"])
