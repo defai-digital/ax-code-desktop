@@ -295,7 +295,7 @@ function AgentBrowser({ directory, initialUrl }: { directory: string; initialUrl
     const lifecycle = lifecycleRef.current
     let disposed = false
     let frame = 0
-    let previous = ""
+    let previous: { key: string } | null = null
     let pollFailures = 0
     const readModal = () => Boolean(document.querySelector(MODAL_SELECTOR))
     let scheduleBounds = () => {}
@@ -311,7 +311,7 @@ function AgentBrowser({ directory, initialUrl }: { directory: string; initialUrl
       },
       run: () => scheduleBounds(),
     })
-    const updateBounds = () => {
+    const updateBounds = async () => {
       frame = 0
       const element = host.current
       if (!element || disposed) return
@@ -320,14 +320,16 @@ function AgentBrowser({ directory, initialUrl }: { directory: string; initialUrl
       const bounds = hidden
         ? { x: 0, y: 0, width: 0, height: 0 }
         : { x: Math.max(0, box.x), y: Math.max(0, box.y), width: box.width, height: box.height }
-      const key = JSON.stringify(bounds)
-      if (key === previous) return
-      previous = key
-      void invoke<BrowserStatus>({ action: "bounds", id, ...bounds })
-        .then((result) => {
-          if (!disposed && result) applyStatus(result, lifecycle)
-        })
-        .catch(() => {})
+      const request = { key: JSON.stringify(bounds) }
+      if (request.key === previous?.key) return
+      previous = request
+      try {
+        const result = await invoke<BrowserStatus>({ action: "bounds", id, ...bounds })
+        if (!disposed && previous === request && result) applyStatus(result, lifecycle)
+      } catch {
+        // A temporary bridge failure must not mark these bounds as applied.
+        if (previous === request) previous = null
+      }
     }
     scheduleBounds = () => {
       if (!frame) frame = requestAnimationFrame(updateBounds)
@@ -363,7 +365,9 @@ function AgentBrowser({ directory, initialUrl }: { directory: string; initialUrl
     // inside a promise so a synchronous throw counts as a failed poll instead of leaving the flag set.
     let statusInFlight = false
     const readStatus = () => {
-      if (document.visibilityState === "hidden" || statusInFlight) return
+      if (document.visibilityState === "hidden") return
+      if (!previous) scheduleBounds()
+      if (statusInFlight) return
       statusInFlight = true
       void Promise.resolve()
         .then(() => invoke<BrowserStatus>({ action: "status", id }))

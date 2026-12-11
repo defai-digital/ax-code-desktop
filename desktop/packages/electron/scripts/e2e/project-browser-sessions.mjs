@@ -3,6 +3,7 @@ import { waitForChatSession } from "./workspace-controls.mjs"
 import fs from "node:fs/promises"
 import path from "node:path"
 import { CdpSession, listTargets, waitForCondition } from "./cdp.mjs"
+import { setProjectBrowserWindowPinned } from "./project-browser-window.mjs"
 
 export async function checkBrowserSessions({ session, debuggingPort, e2e, audit, pageUrl, secondUrl, artifacts }) {
   const primary = e2e.scenario.session
@@ -40,6 +41,7 @@ export async function checkBrowserSessions({ session, debuggingPort, e2e, audit,
     url: secondUrl,
   })
   if (second.enabled) throw new Error("W7 fresh page inherited access")
+  await setProjectBrowserWindowPinned(session, true)
   const switchTo = async (id, counted = true, keyboard = false) => {
     const run = async () => {
       await audit.wait(
@@ -91,7 +93,9 @@ export async function checkBrowserSessions({ session, debuggingPort, e2e, audit,
           throw new Error(`W7 page click ${id}: ${error.message}`, { cause: error })
         }
       }
-      await waitForCondition(async () => (await state(id))?.visible, { label: `W7 selected ${id}` })
+      await waitForCondition(async () => (await state(id))?.visible, {
+        label: `W7 selected ${id} using ${keyboard ? "the keyboard" : "the page control"}`,
+      })
       await waitForChatSession(audit, id, "owning session selected")
     }
     return counted ? action(run) : run()

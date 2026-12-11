@@ -9,6 +9,7 @@ import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 import { CdpSession, listTargets, waitForCondition } from "./cdp.mjs"
 import { journeyBoot } from "./journeys.mjs"
+import { setProjectBrowserWindowPinned } from "./project-browser-window.mjs"
 import { parseArgs, runHarness } from "./run.mjs"
 import { SettingsWebMcpAudit } from "./settings-webmcp.mjs"
 import { assertPathInsideDirectory } from "./scenario.mjs"
@@ -51,6 +52,7 @@ try {
     async function journeyTasks({ session, debuggingPort, e2e }) {
       const audit = new SettingsWebMcpAudit(session)
       await audit.client.enable()
+      await setProjectBrowserWindowPinned(session, true)
       const owner = e2e.scenario.session
       // Review landing requires a repository; the shared harness deliberately seeds git-less projects.
       assertPathInsideDirectory(owner.directory, path.dirname(e2e.stubOriginPath), "Fixture repository")
@@ -91,9 +93,7 @@ try {
         await fs.writeFile(path.join(args.artifacts, `${task.toLowerCase()}.png`), Buffer.from(shot.data, "base64"))
       }
       // W8 owns opening the documented quickstart and adding a registration.
-      const header = (await audit.all()).controls.find((control) => control.name.startsWith("Project browser (WebMCP):"))
-      if (!header) throw new Error("Missing project browser header")
-      await act("W8", () => audit.client.call("ax_desktop_click", { ref: header.ref }))
+      await act("W8", () => audit.click((control) => control.name.startsWith("Project browser (WebMCP):"), { role: "button" }))
       await act("W8", () => audit.click("Project browser (WebMCP)", { role: "tab" }))
       await act("W8", () => audit.fill("Project browser address", pageUrl))
       await wait(`Array.from(document.querySelectorAll('button')).some(b => b.textContent.trim() === 'Go' && !b.disabled)`, "browser ready")

@@ -764,6 +764,33 @@ describe("agent browser enable request", () => {
     expect(lastBounds()?.height).toBe(0)
   })
 
+  test("retries unchanged native bounds after a failed bridge call", async () => {
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible")
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(5, 5, 100, 100))
+    let rejectBounds = true
+    invoke.mockImplementation(async (_channel: string, call: { action?: string }) => {
+      if (call.action === "bounds" && rejectBounds) {
+        rejectBounds = false
+        throw new Error("bridge unavailable")
+      }
+      return browserStatus(false)
+    })
+
+    render()
+    openAgentMode()
+    await flush()
+    await act(async () => { await vi.advanceTimersByTimeAsync(50) })
+    expect(callsFor("bounds")).toHaveLength(1)
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(1100) })
+    const bounds = callsFor("bounds")
+    expect(bounds).toHaveLength(2)
+    expect(bounds[1][1]).toEqual(bounds[0][1])
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(1100) })
+    expect(callsFor("bounds")).toHaveLength(2)
+  })
+
   test("document mutations re-measure at most once per interval and still catch moves and dialogs", async () => {
     const box = { x: 5, y: 5, width: 100, height: 100, top: 5, left: 5, right: 105, bottom: 105, toJSON: () => box }
     let reads = 0

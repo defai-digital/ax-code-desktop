@@ -4,6 +4,7 @@
 import { waitForChatSession } from "./workspace-controls.mjs"
 import { checkBrowserSecondWindow } from "./project-browser-second-window.mjs"
 import { checkBrowserSessions } from "./project-browser-sessions.mjs"
+import { setProjectBrowserWindowPinned } from "./project-browser-window.mjs"
 import fs from "node:fs/promises"
 import http from "node:http"
 import path from "node:path"
@@ -43,6 +44,7 @@ try {
         const { scenario } = e2e
         const audit = new SettingsWebMcpAudit(session)
         await audit.client.enable()
+        await setProjectBrowserWindowPinned(session, true)
         const sessionRow = `[data-session-row="${scenario.session.id}"]`
         await audit.wait(`Boolean(document.querySelector(${JSON.stringify(sessionRow)}))`, "scripted session row")
         await session.evaluate(
@@ -69,11 +71,7 @@ try {
           const { data } = await session.send("Page.captureScreenshot", { format: "png" })
           await fs.writeFile(path.join(args.artifacts, `${name}.png`), Buffer.from(data, "base64"))
         }
-        const header = (await audit.all()).controls.find(
-          (control) => control.role === "button" && control.name.startsWith("Project browser (WebMCP):"),
-        )
-        if (!header) throw new Error("Missing the WebMCP header control")
-        await act(() => audit.client.call("ax_desktop_click", { ref: header.ref }))
+        await act(() => audit.click((control) => control.name.startsWith("Project browser (WebMCP):"), { role: "button" }))
         await audit.wait(`Boolean(document.querySelector('#webmcp-mode-tab-agent'))`, "project browser pane")
         await act(() => audit.click("Project browser (WebMCP)", { role: "tab" }))
         // Exercise the rendered recovery control if cold native initialization reaches its bounded deadline.
@@ -226,6 +224,7 @@ try {
             path.join(args.artifacts, "w5-native-views.json"),
             JSON.stringify({ enrolledView, pausedView, resumedView }, null, 2),
           )
+        await setProjectBrowserWindowPinned(session, false)
         const secondWindow = await checkBrowserSecondWindow({
           session,
           debuggingPort,

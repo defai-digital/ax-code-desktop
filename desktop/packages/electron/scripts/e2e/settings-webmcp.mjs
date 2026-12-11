@@ -47,6 +47,7 @@ export class SettingsWebMcpAudit {
     return this.client.call("ax_desktop_get_ui_state", { offset })
   }
   async all() {
+    // The combined inventory is for inspection. Only the last page's refs remain live.
     let page = await this.read()
     const controls = [...page.controls]
     while (page.nextOffset !== null) {
@@ -56,15 +57,17 @@ export class SettingsWebMcpAudit {
     return { ...page, controls }
   }
   async find(name, { role, optional = false, index = 0 } = {}) {
+    const match = typeof name === "function" ? name : (control) => control.name === name
     let page = await this.read()
     while (true) {
-      const matches = page.controls.filter((control) => control.name === name && (!role || control.role === role))
+      const matches = page.controls.filter((control) => (!role || control.role === role) && match(control))
       if (matches[index]) return matches[index]
+      index -= matches.length
       if (page.nextOffset === null) break
       page = await this.read(page.nextOffset)
     }
     if (optional) return null
-    throw new Error(`Missing UI control: ${name}`)
+    throw new Error(typeof name === "function" ? "No UI control matched the predicate" : `Missing UI control: ${name}`)
   }
   async click(name, options) {
     const control = await this.find(name, options)
@@ -72,9 +75,9 @@ export class SettingsWebMcpAudit {
     try {
       await this.client.call("ax_desktop_click", { ref: control.ref })
     } catch (error) {
-      throw new Error(`Failed to click ${JSON.stringify(name)}: ${error.message}`, { cause: error })
+      throw new Error(`Failed to click ${JSON.stringify(control.name)}: ${error.message}`, { cause: error })
     }
-    this.calls.push({ action: "click", name })
+    this.calls.push({ action: "click", name: control.name })
     return true
   }
   async fill(name, value) {

@@ -49,8 +49,8 @@ export class CdpSession {
     return new Promise((resolve, reject) => {
       const socket = new WebSocket(url)
       const timer = setTimeout(() => {
-        socket.close()
         reject(new Error(`CDP connection to ${url} timed out`))
+        socket.close()
       }, timeoutMs)
       socket.addEventListener("open", () => {
         clearTimeout(timer)
@@ -63,7 +63,11 @@ export class CdpSession {
       })
       socket.addEventListener("message", (event) => this.#onMessage(event.data))
       socket.addEventListener("close", () => {
-        for (const { reject: rejectPending } of this.#pending.values()) rejectPending(new Error("CDP socket closed"))
+        clearTimeout(timer)
+        if (this.#socket === socket) this.#socket = undefined
+        const error = new Error("CDP socket closed")
+        reject(error)
+        for (const { reject: rejectPending } of this.#pending.values()) rejectPending(error)
         this.#pending.clear()
       })
     })
@@ -88,7 +92,8 @@ export class CdpSession {
   }
 
   send(method, params = {}, { timeoutMs = 15_000 } = {}) {
-    if (!this.#socket) return Promise.reject(new Error("CDP session is not connected"))
+    const socket = this.#socket
+    if (socket?.readyState !== WebSocket.OPEN) return Promise.reject(new Error("CDP session is not connected"))
     const id = this.#nextId++
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -106,7 +111,13 @@ export class CdpSession {
           reject(error)
         },
       })
-      this.#socket.send(JSON.stringify({ id, method, params }))
+      try {
+        socket.send(JSON.stringify({ id, method, params }))
+      } catch (error) {
+        clearTimeout(timer)
+        this.#pending.delete(id)
+        reject(error)
+      }
     })
   }
 
@@ -132,27 +143,40 @@ export class CdpSession {
   }
 }
 
-export const waitForCondition = async (check, { timeoutMs = 20_000, intervalMs = 200, label = "condition" } = {}) => {
-  const deadline = Date.now() + timeoutMs
-  let last
-  while (Date.now() < deadline) {
-    try {
-      last = await check()
-      if (last) return last
-    } catch (error) {
-      last = error
+export const waitForCondition = (check, { timeoutMs = 20_000, intervalMs = 200, label = "condition" } = {}) =>
+  new Promise((resolve, reject) => {
+    let expired = false
+    let nextPoll
+    let lastError
+    const deadline = setTimeout(() => {
+      expired = true
+      clearTimeout(nextPoll)
+      const detail = lastError instanceof Error ? `: ${lastError.message}` : ""
+      reject(new Error(`Timed out waiting for ${label}${detail}`))
+    }, timeoutMs)
+    const poll = async () => {
+      try {
+        const result = await check()
+        if (expired) return
+        if (result) {
+          clearTimeout(deadline)
+          resolve(result)
+          return
+        }
+      } catch (error) {
+        lastError = error
+      }
+      if (!expired) nextPoll = setTimeout(poll, intervalMs)
     }
-    await sleep(intervalMs)
-  }
-  const detail = last instanceof Error ? `: ${last.message}` : ""
-  throw new Error(`Timed out waiting for ${label}${detail}`)
-}
+    void poll()
+  })
 
 /** A reload acknowledgement may precede unloading the previous ready document. */
 export const reloadAndWaitForReady = async (session, readyExpression, options = {}) => {
   const previousTimeOrigin = await session.evaluate("performance.timeOrigin")
+  if (!Number.isFinite(previousTimeOrigin)) throw new Error("Cannot verify reload without the current document time origin")
   await session.send("Page.reload", { ignoreCache: true })
   await waitForCondition(() => session.evaluate(
-    `performance.timeOrigin !== ${Number(previousTimeOrigin)} && (${readyExpression})`,
+    `performance.timeOrigin !== ${previousTimeOrigin} && (${readyExpression})`,
   ), { timeoutMs: 30_000, label: "new document ready after reload", ...options })
 }
