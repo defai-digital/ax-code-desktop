@@ -28,3 +28,25 @@ test("clicking by predicate uses the live ref and does not read later pages", as
   expect(audit.read).toHaveBeenCalledTimes(1)
   expect(audit.client.call).toHaveBeenCalledWith("ax_desktop_click", { ref: "snapshot:0" })
 })
+
+test("restoring a checkbox checks its own state when other controls change", async () => {
+  const audit = new SettingsWebMcpAudit({ on: vi.fn() })
+  let checked = false
+  let clicks = 0
+  audit.read = vi.fn(async () => ({
+    controls: [
+      { name: "Show reasoning traces", role: "checkbox", checked: String(checked), ref: "target" },
+      { name: "Unrelated preference", role: "checkbox", checked: String(clicks > 0), ref: "other" },
+    ],
+    nextOffset: null,
+  }))
+  audit.client.call = vi.fn(async (_tool, { ref }) => {
+    expect(ref).toBe("target")
+    clicks += 1
+    checked = !checked
+  })
+
+  await audit.exerciseToggle("Show reasoning traces")
+  expect(clicks).toBe(2)
+  expect(checked).toBe(false)
+})

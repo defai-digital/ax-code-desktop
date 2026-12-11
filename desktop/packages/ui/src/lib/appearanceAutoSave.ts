@@ -1,5 +1,5 @@
 import { useUIStore } from "@/stores/useUIStore"
-import { flushDesktopSettingsNow, updateDesktopSettings } from "@/lib/persistence"
+import { updateDesktopSettings } from "@/lib/persistence"
 import type { DesktopSettings } from "@/lib/desktop"
 import { FONT_DEFAULTS_REVISION, type MonoFontOption, type UiFontOption } from "@/lib/fontOptions"
 import { toast } from "@/components/ui"
@@ -81,56 +81,6 @@ export const startAppearanceAutoSave = (): void => {
     diffViewMode: useUIStore.getState().diffViewMode,
     gitChangesViewMode: useUIStore.getState().gitChangesViewMode,
   }
-
-  let pending: Partial<DesktopSettings> | null = null
-  let timer: ReturnType<typeof setTimeout> | null = null
-
-  const flush = () => {
-    const payload = pending
-    pending = null
-    timer = null
-    if (payload && Object.keys(payload).length > 0) {
-      void updateDesktopSettings(payload).catch((error) => {
-        console.warn("Failed to auto-save settings:", error)
-        toast.error(formatMessage(useI18nStore.getState().dictionary, "settings.toast.saveFailed"), {
-          id: "settings-auto-save-failed",
-        })
-      })
-    }
-  }
-
-  const schedule = (changes: Partial<DesktopSettings>) => {
-    pending = { ...(pending ?? {}), ...changes }
-    if (timer) {
-      return
-    }
-    timer = setTimeout(flush, 150)
-  }
-
-  // A change made inside the debounce must still land when the window goes away.
-  // persistence.ts flushes the changes it already holds on these same events, but a
-  // payload still pending here never reached it.
-  const flushPendingNow = () => {
-    if (timer) {
-      clearTimeout(timer)
-      timer = null
-    }
-    flush()
-    // `flush` hands the payload to `updateDesktopSettings`, which only arms a timer of its own, and the unload
-    // listeners in persistence.ts run before this module's (it is imported first): the payload arrived after that
-    // flush had gone and was re-queued behind a timer the unload never reached, so the change made inside the
-    // debounce was still lost on a real unload.
-    flushDesktopSettingsNow()
-  }
-  if (typeof document !== "undefined") {
-    // "hidden" typically precedes termination, pagehide covers real unloads.
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "hidden") {
-        flushPendingNow()
-      }
-    })
-  }
-  window.addEventListener("pagehide", flushPendingNow)
 
   useUIStore.subscribe((state) => {
     const current: AppearanceSlice = {
@@ -259,7 +209,14 @@ export const startAppearanceAutoSave = (): void => {
     previous = current
 
     if (Object.keys(diff).length > 0) {
-      schedule(diff)
+      // Queue changes immediately so in-flight settings responses preserve
+      // them. Persistence already debounces and flushes writes on unload.
+      void updateDesktopSettings(diff).catch((error) => {
+        console.warn("Failed to auto-save settings:", error)
+        toast.error(formatMessage(useI18nStore.getState().dictionary, "settings.toast.saveFailed"), {
+          id: "settings-auto-save-failed",
+        })
+      })
     }
   })
 }

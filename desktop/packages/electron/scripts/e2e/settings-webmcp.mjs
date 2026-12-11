@@ -88,6 +88,20 @@ export class SettingsWebMcpAudit {
   async wait(expression, label) {
     return waitForCondition(() => this.session.evaluate(expression), { timeoutMs: 10_000, label })
   }
+  async exerciseToggle(name) {
+    const options = { role: "checkbox" }
+    const { checked } = await this.find(name, options)
+    if (checked !== "true" && checked !== "false") throw new Error(`Missing binary checked state: ${name}`)
+    const waitForChecked = (expected, label) =>
+      waitForCondition(async () => (await this.find(name, options)).checked === expected, {
+        timeoutMs: 10_000,
+        label: `${name} ${label}`,
+      })
+    await this.click(name, options)
+    await waitForChecked(checked === "true" ? "false" : "true", "changed")
+    await this.click(name, options)
+    await waitForChecked(checked, "restored")
+  }
   async page(name) {
     // Pages that share a navigation entry are reached through the entry's first page, then the strip above the page.
     const lead = SETTINGS_FAMILY_LEAD[name]
@@ -159,12 +173,7 @@ export const createSettingsJourney = (artifacts = "") =>
       await audit.page(page)
       const toggles = (await audit.all()).controls.filter((control) => control.role === "checkbox" && !control.disabled)
       for (const toggle of toggles) {
-        const expression = `JSON.stringify(Array.from(document.querySelectorAll('[data-settings-view] input[type="checkbox"], [data-settings-view] [role="checkbox"]')).map(e => e.matches('input') ? e.checked : e.getAttribute('aria-checked')))`
-        const before = await session.evaluate(expression)
-        await audit.click(toggle.name, { role: "checkbox" })
-        await audit.wait(`${expression} !== ${JSON.stringify(before)}`, `${toggle.name} changed`)
-        await audit.click(toggle.name, { role: "checkbox" })
-        await audit.wait(`${expression} === ${JSON.stringify(before)}`, `${toggle.name} restored`)
+        await audit.exerciseToggle(toggle.name)
       }
     }
     await audit.page("Shortcuts")
