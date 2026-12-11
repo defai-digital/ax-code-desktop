@@ -794,6 +794,39 @@ describe("session mutations treat an SDK error response as a failure", () => {
     expect(store.getState().session).toEqual([session])
   })
 
+  test("a failed archive restores a busy session outside a newer full page", async () => {
+    const directory = "/test/project"
+    const session = { id: "session-a", directory, time: { created: 1, updated: 1 } } as Session
+    const store = createStore({})
+    store.setState({ status: "complete", session_status: { [session.id]: { type: "busy" } } })
+    const first = Promise.withResolvers<{ data: Session[] }>()
+    const second = Promise.withResolvers<{ data: Session[] }>()
+    const list = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    const sdk = { session: { list } } as unknown as AxCodeClient
+    const failure = Promise.withResolvers<{ error: { message: string } }>()
+    mockScopedClient.session.update.mockReturnValueOnce(failure.promise as never)
+    const { archiveSession, setActionRefs } = await import("./session-actions")
+    const { refreshDirectorySessionList } = await import("./session-list-loader")
+    setActionRefs(mockSdk as unknown as AxCodeClient, createChildStores([[directory, store]]), () => directory)
+
+    const archive = archiveSession(session.id, { notify: false })
+    const older = refreshDirectorySessionList({ sdk, directory, store })
+    const newer = refreshDirectorySessionList({ sdk, directory, store })
+    first.resolve({ data: [session] })
+    await older
+    const page = Array.from({ length: 50 }, (_, index) => ({
+      ...session,
+      id: `new-${String(index).padStart(2, "0")}`,
+    }))
+    second.resolve({ data: page })
+    await newer
+    expect(store.getState().session).toEqual(page)
+
+    failure.resolve({ error: { message: "offline" } })
+    await expect(archive).resolves.toBe(false)
+    expect(store.getState().session).toEqual([...page, session])
+  })
+
   test.each(["delete", "archive"] as const)(
     "%s does not treat a missing project route as a missing session",
     async (action) => {

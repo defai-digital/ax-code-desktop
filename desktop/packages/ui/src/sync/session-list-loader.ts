@@ -144,11 +144,16 @@ export async function refreshDirectorySessionList({
     }
     const active = optimisticRemovals.get(store)
     if (active?.size) {
-      for (const removal of active.values()) removal.suppressed = undefined
+      // A full page can omit a still-busy root. Preserve the same rollback
+      // row the normal merge would keep outside that page.
+      for (const [id, removal] of active) {
+        if (!retainOutsidePage?.has(id)) removal.suppressed = undefined
+      }
       for (const session of rootPage) {
         const removal = active.get(session.id)
-        if (removal && !pending.removedDuringRequest.has(session.id) && !session.time?.archived) {
-          removal.suppressed = session
+        if (removal) {
+          removal.suppressed =
+            pending.removedDuringRequest.has(session.id) || session.time?.archived ? undefined : session
         }
       }
       for (const id of active.keys()) pending.removedDuringRequest.add(id)
