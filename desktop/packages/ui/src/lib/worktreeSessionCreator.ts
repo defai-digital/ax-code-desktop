@@ -7,6 +7,7 @@
 import { toast } from "@/components/ui"
 import { useI18nStore, formatMessage, type I18nKey, type I18nParams } from "@/lib/i18n/store"
 import { getNewSessionDraftRevision, useSessionUIStore } from "@/sync/session-ui-store"
+import { createSession as createBackgroundSession } from "@/sync/session-actions"
 import { useProjectsStore } from "@/stores/useProjectsStore"
 import { useConfigStore } from "@/stores/useConfigStore"
 import { useAgentsStore } from "@/stores/useAgentsStore"
@@ -61,87 +62,57 @@ const resolveProjectRef = (directory: string): ProjectRef | null => {
 // Track if a worktree creation flow is already running
 let isCreatingWorktreeSession = false
 
-const applyDefaultAgentAndModelSelection = (sessionId: string, configState = useConfigStore.getState()) => {
+const readWorktreeSessionDefaults = () => {
   try {
+    const configState = useConfigStore.getState()
     const visibleAgents = useAgentsStore.getState().getVisibleAgents()
-    let agentName: string | undefined
+    const agentName =
+      visibleAgents.find((agent) => agent.name === configState.settingsDefaultAgent)?.name ||
+      visibleAgents.find((agent) => agent.name === "build")?.name ||
+      visibleAgents[0]?.name
+    if (!agentName) return null
 
-    if (configState.settingsDefaultAgent) {
-      const settingsAgent = visibleAgents.find((a) => a.name === configState.settingsDefaultAgent)
-      if (settingsAgent) {
-        agentName = settingsAgent.name
-      }
+    const model = parseModelIdentifier(configState.settingsDefaultModel)
+    if (!model || !configState.getModelMetadata(model.providerId, model.modelId)) {
+      return { agentName, model: null, variant: undefined }
     }
 
-    if (!agentName) {
-      agentName = visibleAgents.find((agent) => agent.name === "build")?.name || visibleAgents[0]?.name
-    }
-
-    if (!agentName) {
-      return
-    }
-
-    configState.setAgent(agentName)
-    useSelectionStore.getState().saveSessionAgentSelection(sessionId, agentName)
-
-    const settingsDefaultModel = configState.settingsDefaultModel
-    if (!settingsDefaultModel) {
-      return
-    }
-
-    const parsed = parseModelIdentifier(settingsDefaultModel)
-    if (!parsed) {
-      return
-    }
-
-    const { providerId, modelId } = parsed
-    const modelMetadata = configState.getModelMetadata(providerId, modelId)
-    if (!modelMetadata) {
-      return
-    }
-
-    useSelectionStore.getState().saveSessionModelSelection(sessionId, providerId, modelId)
-    useSelectionStore.getState().saveAgentModelForSession(sessionId, agentName, providerId, modelId)
-
-    const settingsDefaultVariant = configState.settingsDefaultVariant
-    if (!settingsDefaultVariant) {
-      return
-    }
-
-    const provider = configState.providers.find((p) => p.id === providerId)
-    const model = provider?.models.find((m: Record<string, unknown>) => (m as { id?: string }).id === modelId) as
+    const provider = configState.providers.find((provider) => provider.id === model.providerId)
+    const providerModel = provider?.models.find((entry: Record<string, unknown>) => entry.id === model.modelId) as
       | { variants?: Record<string, unknown> }
       | undefined
-    const variants = model?.variants
+    const preferredVariant = configState.settingsDefaultVariant
+    const variants = providerModel?.variants
+    const variant = preferredVariant && variants && Object.hasOwn(variants, preferredVariant) ? preferredVariant : undefined
+    return { agentName, model, variant }
+  } catch {
+    return null
+  }
+}
 
-    if (variants && Object.prototype.hasOwnProperty.call(variants, settingsDefaultVariant)) {
-      configState.setCurrentVariant(settingsDefaultVariant)
-      useSelectionStore
-        .getState()
-        .saveAgentModelVariantForSession(sessionId, agentName, providerId, modelId, settingsDefaultVariant)
+const applyWorktreeSessionDefaults = (
+  sessionId: string,
+  defaults: ReturnType<typeof readWorktreeSessionDefaults>,
+  selected: boolean,
+) => {
+  if (!defaults) return
+  try {
+    const { agentName, model, variant } = defaults
+    const selection = useSelectionStore.getState()
+    if (selected) useConfigStore.getState().setAgent(agentName)
+    selection.saveSessionAgentSelection(sessionId, agentName)
+    if (!model) return
+
+    const { providerId, modelId } = model
+    selection.saveSessionModelSelection(sessionId, providerId, modelId)
+    selection.saveAgentModelForSession(sessionId, agentName, providerId, modelId)
+    if (variant) {
+      if (selected) useConfigStore.getState().setCurrentVariant(variant)
+      selection.saveAgentModelVariantForSession(sessionId, agentName, providerId, modelId, variant)
     }
   } catch {
     // Ignore errors setting default agent
   }
-}
-
-const initializeSessionForWorktree = (
-  sessionId: string,
-  metadata: {
-    path: string
-    projectDirectory: string
-    branch: string
-    label: string
-    name?: string
-    createdFromBranch?: string
-    kind?: "pr" | "standard"
-  },
-) => {
-  const sessionStore = useSessionUIStore.getState()
-  const configState = useConfigStore.getState()
-  sessionStore.setWorktreeMetadata(sessionId, metadata)
-  applyDefaultAgentAndModelSelection(sessionId, configState)
-  useDirectoryStore.getState().setDirectory(metadata.path)
 }
 
 const createInstantWorktreeDraft = async (options?: {
@@ -363,6 +334,10 @@ export async function createWorktreeSessionForNewBranch(
   isCreatingWorktreeSession = true
 
   try {
+    const draftRevisionAtLaunch = getNewSessionDraftRevision()
+    const sessionAtLaunch = useSessionUIStore.getState().currentSessionId
+    const directoryAtLaunch = useDirectoryStore.getState().currentDirectory
+    const projectAtLaunch = useProjectsStore.getState().getActiveProject()?.id
     const start = startPoint?.trim() || "HEAD"
     const base = preferredBranchName?.trim()
     if (!base) {
@@ -375,6 +350,7 @@ export async function createWorktreeSessionForNewBranch(
     if (!projectRef) {
       throw new Error(tr("worktreeSessionCreator.error.projectNotRegistered"))
     }
+    const defaultsAtLaunch = readWorktreeSessionDefaults()
 
     let isGitRepo = false
     try {
@@ -412,14 +388,30 @@ export async function createWorktreeSessionForNewBranch(
         kind,
       }
 
+      // The branch and session still belong to the original request after a
+      // navigation. Only the old foreground flow may replace the current draft.
       const sessionStore = useSessionUIStore.getState()
-      const session = await sessionStore.createSession(undefined, metadata.path)
+      const stillAtLaunchTarget =
+        getNewSessionDraftRevision() === draftRevisionAtLaunch &&
+        sessionStore.currentSessionId === sessionAtLaunch &&
+        useDirectoryStore.getState().currentDirectory === directoryAtLaunch &&
+        useProjectsStore.getState().getActiveProject()?.id === projectAtLaunch
+      let session: Awaited<ReturnType<typeof createBackgroundSession>> = null
+      try {
+        session = stillAtLaunchTarget
+          ? await sessionStore.createSession(undefined, metadata.path)
+          : await createBackgroundSession(undefined, metadata.path, null, () => false)
+      } finally {
+        if (!session) await removeProjectWorktree(projectRef, metadata, { deleteLocalBranch: true }).catch(() => undefined)
+      }
       if (!session) {
-        await removeProjectWorktree(projectRef, metadata, { deleteLocalBranch: true }).catch(() => undefined)
         throw new Error(tr("worktreeSessionCreator.error.createSessionFailedDescription"))
       }
 
-      initializeSessionForWorktree(session.id, createdMetadata)
+      const currentSessionStore = useSessionUIStore.getState()
+      currentSessionStore.setWorktreeMetadata(session.id, createdMetadata)
+      const selected = currentSessionStore.currentSessionId === session.id
+      applyWorktreeSessionDefaults(session.id, selected ? readWorktreeSessionDefaults() : defaultsAtLaunch, selected)
 
       return { id: session.id, branch: metadata.branch || base }
     } catch (error) {

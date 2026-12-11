@@ -15,6 +15,7 @@ const h = vi.hoisted(() => {
     directory: "/repo",
     activeProject: { id: "proj_1", path: "/repo" },
     draftRevision: 0,
+    currentSessionId: null as string | null,
   }
   const worktree: { resolve: (value: { path: string }) => void; reject: (error: Error) => void } = {
     resolve: () => {},
@@ -24,6 +25,16 @@ const h = vi.hoisted(() => {
     state,
     worktree,
     checkIsGitRepository: vi.fn(async () => true),
+    createForegroundSession: vi.fn<(title: undefined, directory: string) => Promise<{ id: string } | null>>(),
+    createBackgroundSession:
+      vi.fn<(title: undefined, directory: string, parent: null, shouldSelect: () => boolean) => Promise<{ id: string } | null>>(),
+    setWorktreeMetadata: vi.fn(),
+    setAgent: vi.fn(),
+    setCurrentVariant: vi.fn(),
+    saveSessionAgentSelection: vi.fn(),
+    saveSessionModelSelection: vi.fn(),
+    saveAgentModelForSession: vi.fn(),
+    saveAgentModelVariantForSession: vi.fn(),
     overrideNewSessionDraftTarget: vi.fn((options: Partial<Draft>) => {
       state.draft = { ...state.draft, ...options }
     }),
@@ -60,13 +71,21 @@ vi.mock("@/lib/gitApi", () => ({
   previewGitWorktree: async () => ({ path: "/repo/.worktrees/preview" }),
 }))
 vi.mock("@/stores/useProjectsStore", () => ({
-  useProjectsStore: { getState: () => ({ getActiveProject: () => h.state.activeProject }) },
+  useProjectsStore: {
+    getState: () => ({
+      getActiveProject: () => h.state.activeProject,
+      projects: [h.state.activeProject, { id: "proj_1", path: "/repo" }],
+    }),
+  },
 }))
 vi.mock("@/sync/session-ui-store", () => ({
   getNewSessionDraftRevision: () => h.state.draftRevision,
   useSessionUIStore: {
     getState: () => ({
       newSessionDraft: h.state.draft,
+      currentSessionId: h.state.currentSessionId,
+      createSession: h.createForegroundSession,
+      setWorktreeMetadata: h.setWorktreeMetadata,
       overrideNewSessionDraftTarget: h.overrideNewSessionDraftTarget,
       openNewSessionDraft: h.openNewSessionDraft,
       resolvePendingDraftWorktreeTarget: h.resolvePendingDraftWorktreeTarget,
@@ -74,9 +93,33 @@ vi.mock("@/sync/session-ui-store", () => ({
     }),
   },
 }))
-vi.mock("@/stores/useConfigStore", () => ({ useConfigStore: { getState: vi.fn() } }))
-vi.mock("@/stores/useAgentsStore", () => ({ useAgentsStore: { getState: vi.fn() } }))
-vi.mock("@/sync/selection-store", () => ({ useSelectionStore: { getState: vi.fn() } }))
+vi.mock("@/sync/session-actions", () => ({ createSession: h.createBackgroundSession }))
+vi.mock("@/stores/useConfigStore", () => ({
+  useConfigStore: {
+    getState: () => ({
+      settingsDefaultAgent: h.state.activeProject.id === "proj_1" ? "plan" : "build",
+      settingsDefaultModel: "provider/model",
+      settingsDefaultVariant: "high",
+      providers: [{ id: "provider", models: [{ id: "model", variants: { high: {} } }] }],
+      getModelMetadata: () => ({}),
+      setAgent: h.setAgent,
+      setCurrentVariant: h.setCurrentVariant,
+    }),
+  },
+}))
+vi.mock("@/stores/useAgentsStore", () => ({
+  useAgentsStore: { getState: () => ({ getVisibleAgents: () => [{ name: "plan" }, { name: "build" }] }) },
+}))
+vi.mock("@/sync/selection-store", () => ({
+  useSelectionStore: {
+    getState: () => ({
+      saveSessionAgentSelection: h.saveSessionAgentSelection,
+      saveSessionModelSelection: h.saveSessionModelSelection,
+      saveAgentModelForSession: h.saveAgentModelForSession,
+      saveAgentModelVariantForSession: h.saveAgentModelVariantForSession,
+    }),
+  },
+}))
 vi.mock("@/stores/useDirectoryStore", () => ({
   useDirectoryStore: { getState: () => ({ setDirectory: h.setDirectory, currentDirectory: h.state.directory }) },
 }))
@@ -91,7 +134,7 @@ vi.mock("@/lib/worktrees/pendingDraftWorktree", () => ({
   resolvePendingDraftWorktreeRequest: h.resolvePendingDraftWorktreeRequest,
 }))
 
-const { createWorktreeDraft } = await import("./worktreeSessionCreator")
+const { createWorktreeDraft, createWorktreeSessionForNewBranch } = await import("./worktreeSessionCreator")
 
 const CREATED = "/repo/.worktrees/calm-river"
 
@@ -107,6 +150,7 @@ describe("instant worktree draft target", () => {
     h.state.directory = "/repo"
     h.state.activeProject = { id: "proj_1", path: "/repo" }
     h.state.draftRevision = 0
+    h.state.currentSessionId = null
     h.state.draft = { open: true, directoryOverride: "/repo", pendingWorktreeRequestId: null }
     h.overrideNewSessionDraftTarget.mockClear()
     h.openNewSessionDraft.mockClear()
@@ -227,5 +271,46 @@ describe("instant worktree draft target", () => {
     await expect(pending).resolves.toBeNull()
     expect(h.state.draft).toBe(newerDraft)
     expect(h.state.directory).toBe(preview)
+  })
+
+  test("creates the branch session in the background if the user leaves during worktree creation", async () => {
+    h.createBackgroundSession.mockResolvedValueOnce({ id: "ses_created" })
+    const pending = createWorktreeSessionForNewBranch("/repo", "calm-river")
+    await vi.waitFor(() => expect(h.createWorktreeWithDefaults).toHaveBeenCalledOnce())
+    h.state.activeProject = { id: "proj_2", path: "/other" }
+    h.state.directory = "/other"
+    h.state.currentSessionId = "ses_other"
+    h.worktree.resolve({ path: CREATED })
+
+    await expect(pending).resolves.toEqual({ id: "ses_created", branch: "calm-river" })
+    expect(h.createBackgroundSession).toHaveBeenCalledWith(undefined, CREATED, null, expect.any(Function))
+    expect(h.createBackgroundSession.mock.calls[0][3]()).toBe(false)
+    expect(h.createForegroundSession).not.toHaveBeenCalled()
+    expect(h.setWorktreeMetadata).toHaveBeenCalledWith("ses_created", expect.objectContaining({ path: CREATED }))
+    expect(h.saveSessionAgentSelection).toHaveBeenCalledWith("ses_created", "plan")
+    expect(h.saveSessionModelSelection).toHaveBeenCalledWith("ses_created", "provider", "model")
+    expect(h.saveAgentModelVariantForSession).toHaveBeenCalledWith("ses_created", "plan", "provider", "model", "high")
+    expect(h.setAgent).not.toHaveBeenCalled()
+    expect(h.setCurrentVariant).not.toHaveBeenCalled()
+    expect(h.setDirectory).not.toHaveBeenCalled()
+    expect(h.state.directory).toBe("/other")
+  })
+
+  test("keeps the new project selected if the user leaves while the branch session is being created", async () => {
+    const request = Promise.withResolvers<{ id: string }>()
+    h.createForegroundSession.mockReturnValueOnce(request.promise)
+    const pending = createWorktreeSessionForNewBranch("/repo", "calm-river")
+    await vi.waitFor(() => expect(h.createWorktreeWithDefaults).toHaveBeenCalledOnce())
+    h.worktree.resolve({ path: CREATED })
+    await vi.waitFor(() => expect(h.createForegroundSession).toHaveBeenCalledWith(undefined, CREATED))
+    h.state.activeProject = { id: "proj_2", path: "/other" }
+    h.state.directory = "/other"
+    h.state.currentSessionId = "ses_other"
+    request.resolve({ id: "ses_created" })
+
+    await expect(pending).resolves.toEqual({ id: "ses_created", branch: "calm-river" })
+    expect(h.setWorktreeMetadata).toHaveBeenCalledWith("ses_created", expect.objectContaining({ path: CREATED }))
+    expect(h.setDirectory).not.toHaveBeenCalled()
+    expect(h.state.directory).toBe("/other")
   })
 })

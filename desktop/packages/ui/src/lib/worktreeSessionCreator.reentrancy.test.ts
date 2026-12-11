@@ -27,6 +27,7 @@ vi.mock("@/sync/session-ui-store", () => ({
   getNewSessionDraftRevision: () => 0,
   useSessionUIStore: { getState: () => ({ currentSessionId: null }) },
 }))
+vi.mock("@/sync/session-actions", () => ({ createSession: vi.fn() }))
 vi.mock("@/stores/useConfigStore", () => ({ useConfigStore: { getState: vi.fn() } }))
 vi.mock("@/stores/useAgentsStore", () => ({ useAgentsStore: { getState: vi.fn() } }))
 vi.mock("@/sync/selection-store", () => ({ useSelectionStore: { getState: vi.fn() } }))
