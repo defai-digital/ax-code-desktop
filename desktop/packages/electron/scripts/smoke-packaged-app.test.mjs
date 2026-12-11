@@ -2,6 +2,7 @@ import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { describe, expect, test } from "vitest"
+import runtimePin from "../../../../config/ax-code-runtime.json" with { type: "json" }
 import {
   assertPackagedTrayIcons,
   assertPinnedAxEngineStatus,
@@ -27,7 +28,7 @@ describe("smoke-packaged-app args", () => {
   })
 
   test("expects the independently pinned runtime rather than the Desktop release version", async () => {
-    expect(await readExpectedBundledAxCodeVersion({})).toBe("7.31.10")
+    expect(await readExpectedBundledAxCodeVersion({})).toBe(runtimePin.version)
     expect(await readExpectedBundledAxCodeVersion({ AX_CODE_DESKTOP_SMOKE_EXPECTED_AX_CODE_VERSION: "v7.24.3" })).toBe(
       "7.24.3",
     )

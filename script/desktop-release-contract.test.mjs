@@ -1,6 +1,8 @@
 import fs from "node:fs"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
+import runtimePin from "../config/ax-code-runtime.json" with { type: "json" }
+import sdkPin from "../config/ax-code-sdk.json" with { type: "json" }
 import { readDesktopIdentity, repositoryRoot, verifyDesktopReleaseContract } from "./desktop-release-contract.mjs"
 
 describe("Desktop release contract", () => {
@@ -12,14 +14,8 @@ describe("Desktop release contract", () => {
       rendererOrigin: "app://ax-code",
       updater: { repository: "defai-digital/ax-code-desktop", tagPrefix: "v" },
     })
-    expect(contract.sdk).toMatchObject({
-      name: "@defai-digital/ax-code-sdk",
-      version: "2.6.69",
-      registry: "https://npm.pkg.github.com",
-      producerTag: "sdk-v2.6.69",
-      producerCommit: "b43aff01e8da749346f4ca4fe8f6c645a7b873e4",
-    })
-    expect(contract.runtime).toMatchObject({ version: "7.31.10", releaseTag: "v7.31.10" })
+    expect(contract.sdk).toEqual(sdkPin)
+    expect(contract.runtime).toEqual(runtimePin)
     expect(contract.lockfile.sha256).toMatch(/^[a-f0-9]{64}$/)
   })
 
@@ -161,7 +157,7 @@ describe("Desktop release contract", () => {
     )
     const contract = verifyDesktopReleaseContract(repositoryRoot, withOverrides(overrides))
     expect(contract.manifests.root.version).toBe("7.24.99")
-    expect(contract.runtime.version).toBe("7.31.10")
+    expect(contract.runtime.version).toBe(runtimePin.version)
   })
 
   it("rejects a release tag prefix the updater would never see", () => {

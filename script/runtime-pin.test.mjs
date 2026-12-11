@@ -38,8 +38,7 @@ describe("runtime pin", () => {
   })
   it("validates the committed runtime pin and public key independently of Desktop versions", () => {
     const pin = verifyRuntimePin(repositoryRoot)
-    expect(pin.version).toBe("7.31.10")
-    expect(Object.keys(pin.artifacts)).toHaveLength(4)
+    expect(Object.keys(pin.artifacts).sort()).toEqual(["darwin-arm64", "linux-arm64", "linux-x64", "win32-x64"])
   })
 
   it("resolves only supported platform targets", () => {
@@ -51,12 +50,11 @@ describe("runtime pin", () => {
   })
 
   it("constructs URLs from the pinned repository and release tag", () => {
-    const pin = readRuntimePin(repositoryRoot)
-    const artifact = runtimeArtifactForTarget(pin, { platform: "linux", arch: "x64" })
+    const pin = { repository: "example/runtime", releaseTag: "v2.4.6" }
+    const artifact = { filename: "ax-code-linux-x64.tar.gz" }
     expect(releaseAssetUrls(pin, artifact)).toEqual({
-      archiveUrl: "https://github.com/defai-digital/ax-code/releases/download/v7.31.10/ax-code-linux-x64.tar.gz",
-      signatureUrl:
-        "https://github.com/defai-digital/ax-code/releases/download/v7.31.10/ax-code-linux-x64.tar.gz.minisig",
+      archiveUrl: "https://github.com/example/runtime/releases/download/v2.4.6/ax-code-linux-x64.tar.gz",
+      signatureUrl: "https://github.com/example/runtime/releases/download/v2.4.6/ax-code-linux-x64.tar.gz.minisig",
     })
   })
 

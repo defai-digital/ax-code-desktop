@@ -805,39 +805,6 @@ describe("resolveSpawnInvocation", () => {
     expect(result.args.at(-1)).not.toContain(binary)
   })
 
-  test.skipIf(process.platform !== "win32")("runs a real batch launcher under a literal percent/ampersand path", () => {
-    const fs = require("fs")
-    const path = require("path")
-    const childProcess = require("child_process")
-    const root = fs.mkdtempSync(path.join(require("os").tmpdir(), "ax-launch-%OS% & !-"))
-    try {
-      const binary = path.join(root, "ax-code.cmd")
-      fs.writeFileSync(binary, "@echo off\r\necho launcher-ok\r\n")
-      const oldResult = childProcess.spawnSync(
-        process.env.ComSpec || "cmd.exe",
-        ["/d", "/s", "/c", `""${binary}" --version"`],
-        {
-          env: { ...process.env, OS: "AX_MISSING_EXPANDED_DIRECTORY" },
-          windowsVerbatimArguments: true,
-          encoding: "utf8",
-          windowsHide: true,
-        },
-      )
-      expect(oldResult.status).not.toBe(0)
-      const invocation = resolveSpawnInvocation(binary, ["--version"], "win32", process.env)
-      const result = childProcess.spawnSync(invocation.command, invocation.args, {
-        env: invocation.env,
-        windowsVerbatimArguments: true,
-        encoding: "utf8",
-        windowsHide: true,
-      })
-      expect(result.status, result.stderr).toBe(0)
-      expect(result.stdout.trim()).toBe("launcher-ok")
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true })
-    }
-  })
-
   test("honors COMSPEC when ComSpec is unset and falls back to cmd.exe", () => {
     const upper = resolveSpawnInvocation("C:\\a\\ax-code.bat", [], "win32", { COMSPEC: "D:\\cmd.exe" })
     expect(upper.command).toBe("D:\\cmd.exe")

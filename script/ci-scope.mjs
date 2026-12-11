@@ -2,23 +2,29 @@ import { execFileSync } from "node:child_process"
 import { appendFileSync, realpathSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 
-export const FULL_SCOPE = { verify: true, build: true, native: true, packaged: true }
+export const FULL_SCOPE = { verify: true, build: true, native: true, native_runtime: true, packaged: true }
+
+// These files are also run by the Windows native job. Their test fixtures do
+// not need a renderer build, native Electron smoke, or macOS package.
+const WINDOWS_TESTS = new Set([
+  "script/desktop-windows-bootstrap.test.mjs",
+  "script/windows-minisign-acl.test.mjs",
+  "desktop/packages/electron/src/axcode-runtime-supervisor.windows.test.mjs",
+  "desktop/packages/electron/src/wiki-viewer.test.mjs",
+  "desktop/packages/electron/scripts/verify-packaged-electron.test.mjs",
+])
 
 function isDocumentation(file) {
   // Markdown inside application source/assets can be bundled product content.
   if (/^desktop\/packages\/(ui|web|electron)\/(src|public|resources)\//.test(file)) return false
+  if (file.startsWith("desktop/packages/electron/scripts/e2e/")) return false
   return /\.(md|mdx)$/.test(file) || [".gitignore", "LICENSE", "NOTICE"].includes(file)
 }
 
 function isUnitTest(file) {
-  // These verifiers also execute on Windows in the native matrix.
-  if (/^script\/(desktop-windows-bootstrap|windows-minisign-acl)\.test\.mjs$/.test(file)) return false
-  if (file.startsWith("desktop/packages/electron/scripts/")) return false
-  // Run on Windows only by the native matrix (win32-only tests inside).
-  if (/^desktop\/packages\/electron\/src\/(axcode-runtime-supervisor|wiki-viewer)\.test\.mjs$/.test(file)) {
-    return false
-  }
-  return /\.(test|spec)\.[cm]?[jt]sx?$/.test(file) || /\/(?:__tests__|tests?)\//.test(file)
+  if (/\.(test|spec)\.[cm]?[jt]sx?$/.test(file)) return true
+  // E2E data and executable journeys are inputs to the desktop harness.
+  return !file.startsWith("desktop/packages/electron/scripts/e2e/") && /\/(?:__tests__|tests?)\//.test(file)
 }
 
 function isRenderer(file) {
@@ -31,10 +37,12 @@ function isRenderer(file) {
 export function classifyChanges(files) {
   const code = files.filter((file) => !isDocumentation(file))
   const application = code.filter((file) => !isUnitTest(file))
+  const nativeRuntime = application.some((file) => !isRenderer(file))
   return {
     verify: code.length > 0,
     build: application.length > 0,
-    native: application.some((file) => !isRenderer(file)),
+    native: nativeRuntime || code.some((file) => WINDOWS_TESTS.has(file)),
+    native_runtime: nativeRuntime,
     packaged: application.length > 0,
   }
 }

@@ -76,6 +76,11 @@ required, no user files modified). The Node client for additional journeys lives
 | Dashboard version routing | `node desktop/packages/electron/scripts/e2e/dashboard-version-webmcp.mjs --artifacts /tmp/ax-dashboard-versions` | Malformed runtime version uses legacy route; valid version + Refresh selects current route. |
 | Git remote capability | `node desktop/packages/electron/scripts/e2e/git-remote-capability-webmcp.mjs --artifacts /tmp/ax-git-remote-capability` | Requests directory remote URL and offers matching identity in light/dark themes without mutating Git. |
 
+Desktop CI runs the general renderer journeys against the packaged macOS app for application changes. Native and
+harness changes, weekly runs, and manual runs also exercise the unpackaged launch and the failure-detection self-test.
+The advisory Supervision matrix runs on macOS, Windows, and Linux. Its Project Browser journey includes the
+two-project session checks in `project-browser-sessions.mjs`, and each executable journey must produce `results.json`.
+
 ### Settings, config and scheduled tasks
 
 | Journey | Command | What it qualifies |

@@ -20,7 +20,6 @@ permissions:
 
 env:
   AX_CODE_DISABLE_SHARE: "true"
-  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
 jobs:
   changes:
@@ -30,6 +29,7 @@ jobs:
       verify: ${{ steps.scope.outputs.verify }}
       build: ${{ steps.scope.outputs.build }}
       native: ${{ steps.scope.outputs.native }}
+      native_runtime: ${{ steps.scope.outputs.native_runtime }}
       packaged: ${{ steps.scope.outputs.packaged }}
     steps:
       - uses: actions/checkout@v7
@@ -72,7 +72,14 @@ jobs:
         run: pnpm run check:locales
 
       - name: Typecheck Desktop
-        run: pnpm run typecheck
+        shell: bash
+        env:
+          BUILD_SELECTED: ${{ needs.changes.outputs.build }}
+        run: |
+          # The boundary check already checks Electron syntax. The build typechecks UI.
+          filters=(--filter "./desktop/packages/*" --filter "!@ax-code/electron")
+          if [ "$BUILD_SELECTED" = true ]; then filters+=(--filter "!@openchamber/ui"); fi
+          pnpm "${filters[@]}" --if-present run type-check
 
       - name: Lint Desktop
         run: pnpm run lint
@@ -93,7 +100,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15, windows-2022, ubuntu-24.04, ubuntu-24.04-arm]
+        runner: ${{ fromJSON(needs.changes.outputs.native_runtime == 'true' && '["macos-15","windows-2022","ubuntu-24.04","ubuntu-24.04-arm"]' || '["windows-2022"]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
@@ -114,21 +121,23 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Test shared helpers on the native platform
+        # verify already ran these tests on Ubuntu x64.
+        if: needs.changes.outputs.native_runtime == 'true' && matrix.runner != 'ubuntu-24.04'
         run: pnpm run test:shared
 
       - name: Rebuild native modules for Electron
+        if: needs.changes.outputs.native_runtime == 'true'
         run: pnpm --filter @ax-code/electron run rebuild:native
 
       - name: Bundle runtime assets for native smoke
+        if: needs.changes.outputs.native_runtime == 'true'
         run: pnpm --filter @ax-code/electron run bundle:main
 
-      - name: Verify Windows ASAR layout and block integrity
+      - name: Verify Windows ASAR integrity, launcher paths, and Wiki cleanup
         if: runner.os == 'Windows'
-        run: pnpm --filter @ax-code/electron exec vitest run scripts/verify-packaged-electron.test.mjs
-
-      - name: Verify literal Windows launcher paths and Wiki window cleanup
-        if: runner.os == 'Windows'
-        run: pnpm --filter @ax-code/electron exec vitest run src/axcode-runtime-supervisor.test.mjs src/wiki-viewer.test.mjs -t "runs a real batch launcher|official Wiki viewer"
+        run: >-
+          pnpm --filter @ax-code/electron exec vitest run scripts/verify-packaged-electron.test.mjs
+          src/axcode-runtime-supervisor.windows.test.mjs src/wiki-viewer.test.mjs
 
       - name: Validate Windows bootstrap and native OS architecture
         if: runner.os == 'Windows'
@@ -144,22 +153,16 @@ jobs:
           sudo chmod 4755 "$sandbox_helper"
 
       - name: Smoke native menus, PTY, and WebMCP
-        if: runner.os != 'Linux'
+        if: needs.changes.outputs.native_runtime == 'true'
         shell: bash
         run: |
-          pnpm run smoke:electron-compatibility
-          pnpm run smoke:session-cors
-          pnpm run smoke:native-webmcp -- --output-dir "$RUNNER_TEMP/native-webmcp"
-
-      - name: Smoke native menus, PTY, and WebMCP with a display
-        if: runner.os == 'Linux'
-        run: |
-          xvfb-run -a pnpm run smoke:electron-compatibility
-          xvfb-run -a pnpm run smoke:session-cors
-          xvfb-run -a pnpm run smoke:native-webmcp -- --output-dir "$RUNNER_TEMP/native-webmcp"
+          run() { if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a "$@"; else "$@"; fi; }
+          run pnpm run smoke:electron-compatibility
+          run pnpm run smoke:session-cors
+          run pnpm run smoke:native-webmcp -- --output-dir "$RUNNER_TEMP/native-webmcp"
 
       - name: Retain native capability evidence
-        if: always()
+        if: always() && needs.changes.outputs.native_runtime == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: native-webmcp-${{ matrix.runner }}-${{ github.run_id }}
@@ -206,9 +209,10 @@ jobs:
           AX_CODE_STAGE_REQUIRED: "true"
         run: pnpm run smoke:packaged -- --artifacts "$RUNNER_TEMP/desktop-smoke"
 
-      # SPEC-2026-10-19-desktop-e2e-harness-v1: non-blocking until flake data
-      # supports promotion to a required check.
+      # Native and harness changes exercise both launch modes. Renderer-only
+      # changes run the same general journeys through the packaged app below.
       - name: End-to-end renderer journeys (unpackaged)
+        if: needs.changes.outputs.native_runtime == 'true'
         id: e2e-unpackaged
         continue-on-error: true
         run: pnpm run e2e:desktop -- --artifacts "$RUNNER_TEMP/desktop-e2e/unpackaged"
@@ -221,6 +225,7 @@ jobs:
           --artifacts "$RUNNER_TEMP/desktop-e2e/packaged"
 
       - name: Prove renderer failure detection across reload
+        if: needs.changes.outputs.native_runtime == 'true'
         id: e2e-self-test
         continue-on-error: true
         run: pnpm run e2e:desktop:self-test -- --artifacts "$RUNNER_TEMP/desktop-e2e/self-test"
@@ -262,7 +267,7 @@ jobs:
 
   supervision-journeys:
     needs: changes
-    if: needs.changes.outputs.build == 'true' || needs.changes.outputs.native == 'true'
+    if: needs.changes.outputs.build == 'true'
     name: Supervision journeys (${{ matrix.runner }})
     strategy:
       fail-fast: false
@@ -287,9 +292,6 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Rebuild native modules for Electron
-        run: pnpm --filter @ax-code/electron run rebuild:native
-
       - name: Configure the installed Electron sandbox helper
         if: runner.os == 'Linux'
         working-directory: desktop/packages/electron
@@ -304,9 +306,7 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=4096
         run: pnpm run build
 
-      # SPEC-2026-10-19-desktop-e2e-harness-v1: advisory, like the macOS renderer journeys, until flake data on each
-      # platform supports promotion. Mission Control, the session opened beside the chat (Chat, Changes, Files,
-      # Terminal) and review run against real Git fixtures on every desktop platform AX Code Desktop ships for.
+      # These advisory journeys use real Git fixtures on macOS, Windows, and Linux.
       - name: Supervision, portfolio, project-home and project-browser journeys
         id: journeys
         continue-on-error: true
@@ -314,15 +314,15 @@ jobs:
         run: |
           run() { if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a "$@"; else "$@"; fi; }
           status=0
-          for journey in supervision-workspace portfolio-identity project-home project-archive-all project-browser; do
-            run node "desktop/packages/electron/scripts/e2e/${journey}-webmcp.mjs" \
-              --artifacts "$RUNNER_TEMP/supervision-journeys/${journey}" || status=1
+          for journey in supervision-workspace-webmcp portfolio-identity-webmcp project-home-webmcp project-archive-all-webmcp project-browser-webmcp project-browser-tasks; do
+            artifacts="$RUNNER_TEMP/supervision-journeys/${journey%-webmcp}"
+            if ! run node "desktop/packages/electron/scripts/e2e/${journey}.mjs" --artifacts "$artifacts"; then
+              status=1
+            elif [ ! -s "$artifacts/results.json" ]; then
+              echo "::error::$journey did not produce journey results"
+              status=1
+            fi
           done
-          # Task suite W7: two projects, each with a session and its own page.
-          run node desktop/packages/electron/scripts/e2e/project-browser-sessions.mjs \
-            --artifacts "$RUNNER_TEMP/supervision-journeys/project-browser-sessions" || status=1
-          run node desktop/packages/electron/scripts/e2e/project-browser-tasks.mjs \
-            --artifacts "$RUNNER_TEMP/supervision-journeys/project-browser-tasks" || status=1
           exit "$status"
 
       - name: Upload journey artifacts

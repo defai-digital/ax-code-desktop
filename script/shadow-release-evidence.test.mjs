@@ -3,6 +3,8 @@ import os from "node:os"
 import path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import rootPackage from "../package.json" with { type: "json" }
+import runtimePin from "../config/ax-code-runtime.json" with { type: "json" }
+import sdkPin from "../config/ax-code-sdk.json" with { type: "json" }
 import { buildShadowReleaseEvidence, parseArgs } from "./shadow-release-evidence.mjs"
 
 const temporaryDirectories = []
@@ -63,7 +65,7 @@ describe("shadow release evidence", () => {
       ],
       artifactDirectory: directory,
       environment: {
-        GITHUB_REPOSITORY: "defai-digital/ax-coder",
+        GITHUB_REPOSITORY: "defai-digital/ax-code-desktop",
         GITHUB_SHA: "f".repeat(40),
         GITHUB_RUN_ID: "42",
         AX_CODE_DESKTOP_MINISIGN_PASSWORD: "must-not-appear",
@@ -73,10 +75,10 @@ describe("shadow release evidence", () => {
 
     expect(evidence).toMatchObject({
       schema: "ax-coder.desktop-shadow-evidence.v1",
-      source: { repository: "defai-digital/ax-coder", commit: "f".repeat(40) },
+      source: { repository: "defai-digital/ax-code-desktop", commit: "f".repeat(40) },
       target: "darwin-arm64",
       publication: { electronBuilderMode: "never", publicReleaseEnabled: false },
-      versions: { desktop: rootPackage.version, sdk: "2.6.69", runtime: "7.31.10" },
+      versions: { desktop: rootPackage.version, sdk: sdkPin.version, runtime: runtimePin.version },
     })
     expect(JSON.stringify(evidence)).not.toContain("must-not-appear")
     expect(evidence.artifacts[0]).toMatchObject({

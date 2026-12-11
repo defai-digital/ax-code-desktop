@@ -18,7 +18,7 @@ describe("Desktop workflow contracts", () => {
   it("runs independent CI from a frozen lockfile", () => {
     expect(ci).toContain("pnpm install --frozen-lockfile")
     expect(ci).toContain("pnpm run check:boundaries")
-    expect(ci).toContain("pnpm run typecheck")
+    expect(ci).toContain('pnpm "${filters[@]}" --if-present run type-check')
     expect(ci).toContain("pnpm run lint")
     expect(ci).toContain("pnpm run test")
     expect(ci).toContain("pnpm run build")
@@ -53,7 +53,30 @@ describe("Desktop workflow contracts", () => {
     const job = ci.slice(ci.indexOf("\n  supervision-journeys:"), ci.indexOf("\n  required-checks:"))
     expect(job).toContain("runner: [macos-15, windows-2022, ubuntu-24.04]")
     expect(job).toContain("xvfb-run -a")
-    for (const journey of ["supervision-workspace", "portfolio-identity", "project-home"]) expect(job).toContain(journey)
+    for (const journey of [
+      "supervision-workspace-webmcp",
+      "portfolio-identity-webmcp",
+      "project-home-webmcp",
+      "project-archive-all-webmcp",
+      "project-browser-webmcp",
+      "project-browser-tasks",
+    ]) {
+      expect(job).toContain(journey)
+    }
+    expect(job).not.toContain("project-browser-sessions.mjs")
+    expect(job).not.toContain("rebuild:native")
+    expect(job).toContain('[ ! -s "$artifacts/results.json" ]')
+  })
+
+  it("selects the Windows regression files directly, without a test-name filter", () => {
+    const command = ci.slice(
+      ci.indexOf("      - name: Verify Windows ASAR integrity"),
+      ci.indexOf("      - name: Validate Windows bootstrap"),
+    )
+    expect(command).toContain("if: runner.os == 'Windows'")
+    expect(command).toContain("scripts/verify-packaged-electron.test.mjs")
+    expect(command).toContain("src/axcode-runtime-supervisor.windows.test.mjs src/wiki-viewer.test.mjs")
+    expect(command).not.toMatch(/\s-(?:t|-testNamePattern)(?:\s|=)/)
   })
 
   it("builds Web once before copying assets and rebuilding Electron native modules", () => {
@@ -71,12 +94,16 @@ describe("Desktop workflow contracts", () => {
       ),
     )
     const web = graph.tasks.find((task) => task.taskId === "ax-code-desktop#build")
+    const ui = graph.tasks.find((task) => task.taskId === "@openchamber/ui#build")
     const shell = graph.tasks.find((task) => task.taskId === "@ax-code/electron#build:shell")
     expect(graph.tasks.filter((task) => task.command === "vite build")).toHaveLength(1)
     for (const input of ["../../postcss.config.js", "../../vite-theme-plugin.ts", "../../shared/dev-ports.json"]) {
       expect(Object.keys(web.inputs)).toContain(input)
     }
     expect(shell.dependencies).toContain(web.taskId)
+    // Desktop CI avoids repeating this check when the build is selected.
+    expect(web.dependencies).toContain(ui.taskId)
+    expect(ui.command).toBe("tsc --noEmit")
     expect(shell.command).toContain("copy-web-assets.mjs")
     expect(shell.command).toContain("bundle:main")
     expect(shell.command).toContain("rebuild:native")
@@ -99,7 +126,6 @@ describe("Desktop workflow contracts", () => {
   })
 
   it("does not create or mutate a public release", () => {
-    expect(shadow).toContain("contents: read")
     expect(shadow.slice(0, shadow.indexOf("\njobs:"))).toContain("contents: read")
     const jobs = [...shadow.matchAll(/^  ([a-z][a-z-]+):\n([\s\S]*?)(?=^  [a-z][a-z-]+:|$(?![\s\S]))/gm)]
     expect(jobs.filter(([, , body]) => body.includes("contents: write")).map(([, name]) => name)).toEqual([

@@ -4,6 +4,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import runtimePin from "../../../../config/ax-code-runtime.json" with { type: "json" }
 import {
   assetNameForTarget,
   bundledLauncherRelativePath,
@@ -16,7 +17,7 @@ import {
 
 describe("readPinnedAxCodeVersion", () => {
   it("reads the reviewed runtime manifest instead of the Desktop package", () => {
-    expect(readPinnedAxCodeVersion()).toBe("7.31.10")
+    expect(readPinnedAxCodeVersion()).toBe(runtimePin.version)
   })
 
   it("fails when the runtime manifest has no version", () => {

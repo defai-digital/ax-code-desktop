@@ -13,7 +13,13 @@ const green = {
 }
 
 describe("required CI results", () => {
-  test.each([["README.md"], ["script/example.test.mjs"], ["desktop/packages/ui/src/App.tsx"], ["package.json"]])(
+  test.each([
+    ["README.md"],
+    ["script/example.test.mjs"],
+    ["script/windows-minisign-acl.test.mjs"],
+    ["desktop/packages/ui/src/App.tsx"],
+    ["package.json"],
+  ])(
     "accepts only the jobs selected for %s",
     (file) => {
       const scope = classifyChanges([file])

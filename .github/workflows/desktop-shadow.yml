@@ -28,7 +28,6 @@ permissions:
 
 env:
   AX_CODE_DISABLE_SHARE: "true"
-  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
 jobs:
   preflight:
@@ -93,7 +92,8 @@ jobs:
         run: pnpm run check:boundaries
 
       - name: Typecheck Desktop
-        run: pnpm run typecheck
+        # The boundary check covers Electron syntax and the build typechecks UI.
+        run: pnpm --filter "./desktop/packages/*" --filter "!@ax-code/electron" --filter "!@openchamber/ui" --if-present run type-check
 
       - name: Lint Desktop
         run: pnpm run lint

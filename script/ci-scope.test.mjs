@@ -17,25 +17,39 @@ describe("CI change selection", () => {
       verify: false,
       build: false,
       native: false,
+      native_runtime: false,
       packaged: false,
     })
     expect(
-      classifyChanges(["script/runtime-pin.test.mjs", "desktop/packages/ui/src/sync/__tests__/replay.test.ts"]),
+      classifyChanges([
+        "script/runtime-pin.test.mjs",
+        "desktop/packages/ui/src/sync/__tests__/replay.test.ts",
+        "desktop/packages/electron/scripts/smoke-packaged-app.test.mjs",
+        "desktop/packages/electron/src/axcode-runtime-supervisor.test.mjs",
+      ]),
     ).toEqual({
       verify: true,
       build: false,
       native: false,
+      native_runtime: false,
       packaged: false,
     })
   })
 
-  it("runs the Windows-only electron/src tests through the native matrix", () => {
-    expect(
-      classifyChanges([
-        "desktop/packages/electron/src/axcode-runtime-supervisor.test.mjs",
-        "desktop/packages/electron/src/wiki-viewer.test.mjs",
-      ]),
-    ).toEqual({ verify: true, build: true, native: true, packaged: true })
+  it.each([
+    "desktop/packages/electron/src/axcode-runtime-supervisor.windows.test.mjs",
+    "desktop/packages/electron/src/wiki-viewer.test.mjs",
+    "desktop/packages/electron/scripts/verify-packaged-electron.test.mjs",
+    "script/desktop-windows-bootstrap.test.mjs",
+    "script/windows-minisign-acl.test.mjs",
+  ])("runs the Windows verification for %s without native runtime or package builds", (file) => {
+    expect(classifyChanges([file])).toEqual({
+      verify: true,
+      build: false,
+      native: true,
+      native_runtime: false,
+      packaged: false,
+    })
   })
 
   it("builds and packages renderer changes without repeating unrelated native probes", () => {
@@ -45,6 +59,7 @@ describe("CI change selection", () => {
       verify: true,
       build: true,
       native: false,
+      native_runtime: false,
       packaged: true,
     })
   })
@@ -52,7 +67,8 @@ describe("CI change selection", () => {
   it.each([
     "desktop/packages/electron/src/main.js",
     "desktop/packages/electron/resources/help.md",
-    "desktop/packages/electron/scripts/verify-packaged-electron.test.mjs",
+    "desktop/packages/electron/scripts/e2e/project-browser-sessions.mjs",
+    "desktop/packages/electron/scripts/e2e/tests/fixtures/README.md",
     "desktop/packages/web/server/index.js",
     "desktop/packages/ui/package.json",
     "desktop/packages/web/vite.config.ts",
@@ -63,8 +79,6 @@ describe("CI change selection", () => {
     "vitest.config.ts",
     "tools/winget/generate-manifests.ts",
     ".internal/deploy/install.ps1",
-    "script/desktop-windows-bootstrap.test.mjs",
-    "script/windows-minisign-acl.test.mjs",
     "docs/new-executable.mjs",
     "future-unknown-file",
   ])("keeps complete coverage for %s", (file) => {
