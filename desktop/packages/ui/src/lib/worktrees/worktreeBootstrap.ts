@@ -8,14 +8,7 @@ const DEFAULT_TIMEOUT_MS = 5 * 60 * 1000
 const POLL_INTERVAL_MS = 250
 
 const state = new Map<string, WorktreeBootstrapState>()
-const waiters = new Map<string, Promise<void>>()
-
-// One generation per directory, bumped when its state is cleared. A poll that was already running
-// for the cleared directory belongs to the old generation and must not write: it re-created the
-// state the caller had just cleared, where a stale "ready" let a worktree re-created at the same
-// path pass its own wait before its setup commands had run, and a stale "failed" poisoned every
-// later wait for that path.
-const pollRuns = new Map<string, number>()
+const polls = new Map<string, ReturnType<typeof startBootstrapPoll>>()
 
 const getKey = (directory: string): string => normalizeWorktreePath(directory)
 
@@ -35,6 +28,7 @@ export const markWorktreeBootstrapPending = (directory: string): void => {
   if (!key) {
     return
   }
+  stopBootstrapPoll(key)
   state.set(key, {
     status: "pending",
     error: null,
@@ -48,53 +42,38 @@ export const clearWorktreeBootstrapState = (directory: string): void => {
     return
   }
   state.delete(key)
-  waiters.delete(key)
-  pollRuns.set(key, (pollRuns.get(key) ?? 0) + 1)
+  stopBootstrapPoll(key)
 }
 
-const setWorktreeBootstrapState = (directory: string, next: WorktreeBootstrapState): void => {
-  const key = getKey(directory)
-  if (!key) {
-    return
-  }
-  state.set(key, next)
-  if (next.status !== "pending") {
-    waiters.delete(key)
-  }
+function stopBootstrapPoll(key: string) {
+  const poll = polls.get(key)
+  polls.delete(key)
+  poll?.controller.abort(new Error("Worktree changed while waiting for setup"))
 }
-const pollWorktreeBootstrapUntilSettled = async (directory: string, timeoutMs: number): Promise<void> => {
-  const startedAt = Date.now()
-  const key = getKey(directory)
-  const run = pollRuns.get(key) ?? 0
-  const isCurrentRun = () => (pollRuns.get(key) ?? 0) === run
 
-  while (Date.now() - startedAt < timeoutMs) {
+async function pollBootstrap(directory: string, key: string, signal: AbortSignal): Promise<void> {
+  for (;;) {
+    signal.throwIfAborted()
     const result = await getGitWorktreeBootstrapStatus(directory)
-    // The wait still ends on the runtime's answer — that is what its caller is waiting for — but a
-    // retired run (its state was cleared, e.g. the worktree was removed) starts no further request:
-    // answering with the one already on its way and leaving the state alone is the same thing a fresh
-    // caller gets for a directory with no state, and nothing keeps asking the runtime every 250 ms for
-    // the rest of the timeout.
-    if (!isCurrentRun()) {
-      if (result.status === "failed") {
-        throw new Error(result.error || "Worktree bootstrap failed")
-      }
-      return
-    }
-    setWorktreeBootstrapState(directory, result)
+    // A native status request can still answer after its worktree was removed or replaced.
+    signal.throwIfAborted()
+    state.set(key, result)
 
-    if (result.status === "ready") {
-      return
-    }
-
-    if (result.status === "failed") {
-      throw new Error(result.error || "Worktree bootstrap failed")
-    }
+    if (result.status === "ready") return
+    if (result.status === "failed") throw new Error(result.error || "Worktree bootstrap failed")
 
     await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS))
   }
+}
 
-  throw new Error("Timed out waiting for worktree bootstrap")
+function startBootstrapPoll(directory: string, key: string) {
+  const controller = new AbortController()
+  const { signal } = controller
+  const cancelled = new Promise<never>((_, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+  })
+  const result = Promise.race([pollBootstrap(directory, key, signal), cancelled])
+  return { controller, result, waiterCount: 0 }
 }
 
 export const waitForWorktreeBootstrap = async (directory: string, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<void> => {
@@ -111,18 +90,20 @@ export const waitForWorktreeBootstrap = async (directory: string, timeoutMs = DE
     throw new Error(current.error || "Worktree bootstrap failed")
   }
 
-  const existing = waiters.get(key)
-  if (existing) {
-    return existing
-  }
+  const poll = polls.get(key) ?? startBootstrapPoll(directory, key)
+  polls.set(key, poll)
+  poll.waiterCount += 1
 
-  const pending = pollWorktreeBootstrapUntilSettled(directory, timeoutMs).finally(() => {
-    // Only its own entry: a wait that was cleared and replaced must not drop the new one, or the
-    // next caller would poll the same directory a second time.
-    if (waiters.get(key) === pending) {
-      waiters.delete(key)
+  const timeout = Promise.withResolvers<never>()
+  const timer = setTimeout(() => timeout.reject(new Error("Timed out waiting for worktree bootstrap")), timeoutMs)
+  try {
+    await Promise.race([poll.result, timeout.promise])
+    poll.controller.signal.throwIfAborted()
+  } finally {
+    clearTimeout(timer)
+    poll.waiterCount -= 1
+    if (poll.waiterCount === 0 && polls.get(key) === poll) {
+      stopBootstrapPoll(key)
     }
-  })
-  waiters.set(key, pending)
-  return pending
+  }
 }

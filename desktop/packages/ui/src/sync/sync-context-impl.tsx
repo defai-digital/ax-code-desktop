@@ -30,7 +30,7 @@ import {
   type EventRoutingIndex,
 } from "./event-routing"
 import { haveEquivalentSyncSnapshots } from "./snapshot-equality"
-import { refreshDirectorySessionList } from "./session-list-loader"
+import { noteRemovalDuringSessionListRefresh, refreshDirectorySessionList } from "./session-list-loader"
 import { createExternalSessionPoller, isExternalSessionStatus } from "./external-session-poller"
 import { noteServerSessionStatus, serverSessionStatusStampFloor } from "./session-status-events"
 import { ingestSessionGoalEvent, noteSessionGoalRecovery } from "./session-goal-ingress"
@@ -1248,18 +1248,7 @@ export function handleEvent(
     return
   }
 
-  // An archive/delete also revokes pending content reads and their pagination ownership.
-  if (payload.type === "session.deleted" || payload.type === "session.updated") {
-    const info = (payload.properties as { info?: Session }).info
-    if (info && (payload.type === "session.deleted" || info.time?.archived)) {
-      clearSessionLoadState(resolvedDirectory, [info.id])
-      dropCachedSessionMessageRecordsSnapshots(store, [info.id])
-    }
-  }
-
   childStores.mark(resolvedDirectory)
-
-
 
   if (payload.type === "permission.asked") {
     const permission = payload.properties as PermissionRequest
@@ -1422,6 +1411,15 @@ export function handleEvent(
   const materializationResult = typeof reducerResult === "boolean" ? undefined : reducerResult.materialization
 
   if (reducerChanged) {
+    if (payload.type === "session.deleted" || payload.type === "session.updated") {
+      const info = (payload.properties as { info?: Session }).info
+      if (info && (payload.type === "session.deleted" || info.time?.archived)) {
+        // Revoke reads only after the reducer accepts the archive or deletion.
+        clearSessionLoadState(resolvedDirectory, [info.id])
+        dropCachedSessionMessageRecordsSnapshots(store, [info.id])
+        noteRemovalDuringSessionListRefresh(store, info.id)
+      }
+    }
     // The draft's part map is published here: seal it so a later stray write throws
     // instead of mutating the state subscribers are reading.
     draft.part.seal()
@@ -1596,7 +1594,13 @@ export function SyncProvider(props: { sdk: AxCodeClient; directory: string; chil
             },
             loadSessions: (dir) =>
               retry(async () => {
-                await refreshDirectorySessionList({ sdk: props.sdk, directory: dir, store })
+                await refreshDirectorySessionList({
+                  sdk: props.sdk,
+                  directory: dir,
+                  store,
+                  preserveEmptyWarmup: true,
+                  getViewedSessionId: () => getActiveSessionRef().sessionId,
+                })
                 ingestDirectoryStateIntoRoutingIndex(routingIndex, directory, store.getState())
               }),
           })
@@ -1832,7 +1836,13 @@ export function SyncProvider(props: { sdk: AxCodeClient; directory: string; chil
         return active.sessionId ? active.directory || null : null
       },
       refreshSessionList: async (directory, store, signal) => {
-        await refreshDirectorySessionList({ sdk: props.sdk, directory, store, signal })
+        await refreshDirectorySessionList({
+          sdk: props.sdk,
+          directory,
+          store,
+          signal,
+          getViewedSessionId: () => getActiveSessionRef().sessionId,
+        })
         if (!signal.aborted) ingestDirectoryStateIntoRoutingIndex(routingIndex, directory, store.getState())
       },
       document,

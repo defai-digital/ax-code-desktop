@@ -6,7 +6,7 @@
 
 import { toast } from "@/components/ui"
 import { useI18nStore, formatMessage, type I18nKey, type I18nParams } from "@/lib/i18n/store"
-import { useSessionUIStore } from "@/sync/session-ui-store"
+import { getNewSessionDraftRevision, useSessionUIStore } from "@/sync/session-ui-store"
 import { useProjectsStore } from "@/stores/useProjectsStore"
 import { useConfigStore } from "@/stores/useConfigStore"
 import { useAgentsStore } from "@/stores/useAgentsStore"
@@ -161,6 +161,9 @@ const createInstantWorktreeDraft = async (options?: {
   }
 
   const projectDirectory = activeProject.path
+  const sessionAtLaunch = useSessionUIStore.getState().currentSessionId
+  const draftRevisionAtLaunch = getNewSessionDraftRevision()
+  const directoryAtLaunch = useDirectoryStore.getState().currentDirectory
 
   // Claimed before the first await, which is what closes the race, and after the checks that can return without
   // doing anything: taking it above them meant a throw from the store or the toast left this module-level flag
@@ -189,9 +192,19 @@ const createInstantWorktreeDraft = async (options?: {
   // The preview path is set as the working directory before the worktree exists, so
   // a failed creation has to undo it (the value is also persisted as lastDirectory).
   let previewDirectory: string | null = null
+  let directoryBeforePreview: string | null = null
   let pendingRequestId: string | null = null
+  let previousDraft: ReturnType<typeof useSessionUIStore.getState>["newSessionDraft"] | undefined
 
   try {
+    if (
+      getNewSessionDraftRevision() !== draftRevisionAtLaunch ||
+      useSessionUIStore.getState().currentSessionId !== sessionAtLaunch ||
+      useDirectoryStore.getState().currentDirectory !== directoryAtLaunch ||
+      useProjectsStore.getState().getActiveProject()?.id !== activeProject.id
+    ) {
+      return null
+    }
     const projectRef: ProjectRef = { id: activeProject.id, path: projectDirectory }
     const requestId = createPendingDraftWorktreeRequest()
     pendingRequestId = requestId
@@ -200,8 +213,9 @@ const createInstantWorktreeDraft = async (options?: {
     // root while we await the preview / worktree creation below.
     const sessionStore = useSessionUIStore.getState()
     if (sessionStore.newSessionDraft?.open) {
+      previousDraft = sessionStore.newSessionDraft
       sessionStore.overrideNewSessionDraftTarget({
-        projectId: projectRef.id,
+        selectedProjectId: projectRef.id,
         directoryOverride: sessionStore.newSessionDraft.directoryOverride ?? projectRef.path,
         pendingWorktreeRequestId: requestId,
         preserveDirectoryOverride: true,
@@ -230,8 +244,9 @@ const createInstantWorktreeDraft = async (options?: {
     // Refine draft target once we know the actual worktree path from the preview, unless the draft moved on meanwhile.
     if (preview?.path && useSessionUIStore.getState().newSessionDraft?.pendingWorktreeRequestId === requestId) {
       previewDirectory = preview.path
+      directoryBeforePreview = useDirectoryStore.getState().currentDirectory
       useSessionUIStore.getState().overrideNewSessionDraftTarget({
-        projectId: projectRef.id,
+        selectedProjectId: projectRef.id,
         directoryOverride: preview.path,
         pendingWorktreeRequestId: requestId,
         bootstrapPendingDirectory: preview.path,
@@ -258,7 +273,7 @@ const createInstantWorktreeDraft = async (options?: {
     resolvePendingDraftWorktreeRequest(requestId, metadata.path)
     if (ownsRequest) {
       useSessionUIStore.getState().overrideNewSessionDraftTarget({
-        projectId: projectRef.id,
+        selectedProjectId: projectRef.id,
         directoryOverride: metadata.path,
         pendingWorktreeRequestId: null,
         bootstrapPendingDirectory: metadata.path,
@@ -272,29 +287,29 @@ const createInstantWorktreeDraft = async (options?: {
     return metadata.path
   } catch (error) {
     const message = error instanceof Error ? error.message : tr("worktreeSessionCreator.error.createWorktreeFailed")
+    const sessionStore = useSessionUIStore.getState()
+    const draft = sessionStore.newSessionDraft
+    const ownsRequest = draft?.open && pendingRequestId !== null && draft.pendingWorktreeRequestId === pendingRequestId
     // Our own request always fails, so a send waiting on it is released even after its draft closed or moved on; the
     // draft itself is only cleared while it still waits on this request, not on another one it moved to.
     if (pendingRequestId) {
       rejectPendingDraftWorktreeRequest(pendingRequestId, error instanceof Error ? error : new Error(message))
-      if (useSessionUIStore.getState().newSessionDraft?.pendingWorktreeRequestId === pendingRequestId) {
-        useSessionUIStore.getState().resolvePendingDraftWorktreeTarget(pendingRequestId, null)
-        useSessionUIStore.getState().setDraftBootstrapPendingDirectory(null)
+      if (ownsRequest) {
+        sessionStore.overrideNewSessionDraftTarget({
+          selectedProjectId: previousDraft ? previousDraft.selectedProjectId : activeProject.id,
+          directoryOverride: previousDraft ? previousDraft.directoryOverride : projectDirectory,
+          pendingWorktreeRequestId: null,
+          bootstrapPendingDirectory: previousDraft?.bootstrapPendingDirectory ?? null,
+          preserveDirectoryOverride: previousDraft?.preserveDirectoryOverride ?? false,
+        })
       }
     }
     // Undo our own preview target: the worktree was never created, so Git/Files/
     // Terminal (and the persisted lastDirectory) must not point at the ghost path.
-    if (previewDirectory) {
+    if (previewDirectory && (ownsRequest || draft?.directoryOverride !== previewDirectory)) {
       const directoryStore = useDirectoryStore.getState()
       if (directoryStore.currentDirectory === previewDirectory) {
-        directoryStore.setDirectory(projectDirectory)
-      }
-      const draft = useSessionUIStore.getState().newSessionDraft
-      if (draft?.directoryOverride === previewDirectory) {
-        useSessionUIStore.getState().overrideNewSessionDraftTarget({
-          projectId: activeProject.id,
-          directoryOverride: projectDirectory,
-          pendingWorktreeRequestId: null,
-        })
+        directoryStore.setDirectory(directoryBeforePreview ?? projectDirectory)
       }
     }
     toast.error(tr("worktreeSessionCreator.error.createWorktreeFailed"), {

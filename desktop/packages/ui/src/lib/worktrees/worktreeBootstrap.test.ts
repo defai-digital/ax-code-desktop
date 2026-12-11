@@ -40,12 +40,13 @@ describe("worktree bootstrap state", () => {
 
     markWorktreeBootstrapPending(DIRECTORY)
     const staleWait = waitForWorktreeBootstrap(DIRECTORY, 50)
+    const rejected = expect(staleWait).rejects.toThrow("Worktree changed while waiting for setup")
     // Let the poll reach its first status request.
     await Promise.resolve()
 
     clearWorktreeBootstrapState(DIRECTORY)
     inFlight.resolve(status({ status: "failed", error: "setup failed" }))
-    await expect(staleWait).rejects.toThrow("setup failed")
+    await rejected
 
     // Nothing re-created the worktree, so the state is the removed one's unless the retired poll
     // wrote it back: the next caller is answered from that stale failure before the runtime is asked
@@ -56,27 +57,21 @@ describe("worktree bootstrap state", () => {
   })
 
   test("a poll retired by a removal asks the runtime no further", async () => {
-    // The wait still ends on the answer that was already on its way — that is what its caller is waiting
-    // for — but the loop kept asking the runtime every 250 ms for the rest of the timeout, for a worktree
-    // that no longer exists.
     vi.useFakeTimers()
     try {
-      const inFlight = deferred<GitWorktreeBootstrapStatus>()
-      bootstrapStatus.mockReturnValueOnce(inFlight.promise)
-      // Any call after the first (only the unfixed loop makes one) still reports "pending".
       bootstrapStatus.mockResolvedValue(status({ status: "pending" }))
 
       markWorktreeBootstrapPending(DIRECTORY)
       const staleWait = waitForWorktreeBootstrap(DIRECTORY, 5 * 60 * 1000)
-      await Promise.resolve()
+      const rejected = expect(staleWait).rejects.toThrow("Worktree changed while waiting for setup")
+      // Let the first status response finish so the poll is between requests.
+      await vi.advanceTimersByTimeAsync(1)
 
       clearWorktreeBootstrapState(DIRECTORY)
-      inFlight.resolve(status({ status: "pending" }))
+      await rejected
       await vi.advanceTimersByTimeAsync(60_000)
-      await expect(staleWait).resolves.toBeUndefined()
 
-      // One request, the one already on its way when the worktree was removed.
-      expect(bootstrapStatus.mock.calls.length).toBe(1)
+      expect(bootstrapStatus).toHaveBeenCalledOnce()
     } finally {
       vi.useRealTimers()
     }
@@ -90,19 +85,19 @@ describe("worktree bootstrap state", () => {
 
     markWorktreeBootstrapPending(DIRECTORY)
     const staleWait = waitForWorktreeBootstrap(DIRECTORY, 50)
+    const rejected = expect(staleWait).rejects.toThrow("Worktree changed while waiting for setup")
     await Promise.resolve()
 
-    clearWorktreeBootstrapState(DIRECTORY)
     // A new worktree takes the path while the removed one's poll is still on its way.
     markWorktreeBootstrapPending(DIRECTORY)
     inFlight.resolve(status({ status: "ready" }))
-    await expect(staleWait).resolves.toBeUndefined()
+    await rejected
 
     const stillRunning = deferred<GitWorktreeBootstrapStatus>()
     bootstrapStatus.mockReturnValueOnce(stillRunning.promise)
 
     let settled = false
-    void waitForWorktreeBootstrap(DIRECTORY, 50).then(() => {
+    const ready = waitForWorktreeBootstrap(DIRECTORY, 50).then(() => {
       settled = true
     })
     await Promise.resolve()
@@ -112,6 +107,8 @@ describe("worktree bootstrap state", () => {
     // asking the runtime anything.
     expect(settled).toBe(false)
     expect(bootstrapStatus).toHaveBeenCalledTimes(2)
+    stillRunning.resolve(status({ status: "ready" }))
+    await ready
   })
 
   test("a waiting caller is told when the poll fails", async () => {
@@ -119,5 +116,35 @@ describe("worktree bootstrap state", () => {
     bootstrapStatus.mockResolvedValueOnce(status({ status: "failed", error: "setup failed" }))
 
     await expect(waitForWorktreeBootstrap(DIRECTORY, 50)).rejects.toThrow("setup failed")
+  })
+
+  test("removal rejects a waiting send even if the old status request has not answered", async () => {
+    const inFlight = deferred<GitWorktreeBootstrapStatus>()
+    bootstrapStatus.mockReturnValueOnce(inFlight.promise)
+    const waiting = waitForWorktreeBootstrap(DIRECTORY, 500)
+    const rejected = expect(waiting).rejects.toThrow("Worktree changed while waiting for setup")
+
+    clearWorktreeBootstrapState(DIRECTORY)
+    await rejected
+    inFlight.resolve(status({ status: "ready" }))
+  })
+
+  test("callers share polling but keep their own deadlines", async () => {
+    vi.useFakeTimers()
+    try {
+      const inFlight = deferred<GitWorktreeBootstrapStatus>()
+      bootstrapStatus.mockReturnValueOnce(inFlight.promise)
+      const short = waitForWorktreeBootstrap(DIRECTORY, 25)
+      const long = waitForWorktreeBootstrap(DIRECTORY, 100)
+      const timedOut = expect(short).rejects.toThrow("Timed out waiting for worktree bootstrap")
+
+      await vi.advanceTimersByTimeAsync(25)
+      await timedOut
+      inFlight.resolve(status({ status: "ready" }))
+      await expect(long).resolves.toBeUndefined()
+      expect(bootstrapStatus).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

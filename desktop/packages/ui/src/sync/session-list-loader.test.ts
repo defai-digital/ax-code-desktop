@@ -1,7 +1,9 @@
 import type { AxCodeClient, Session } from "@defai-digital/ax-code-sdk/v2/client"
 import { describe, expect, test, vi } from "vitest"
 import { ChildStoreManager } from "./child-store"
+import { createEventRoutingIndex } from "./event-routing"
 import { refreshDirectorySessionList } from "./session-list-loader"
+import { retainSessionLoad } from "./session-load-cache"
 import { retry } from "./retry"
 
 const session: Session = {
@@ -15,7 +17,8 @@ const session: Session = {
 }
 
 function setup() {
-  const store = new ChildStoreManager().ensureChild("/repo", { bootstrap: false })
+  const manager = new ChildStoreManager()
+  const store = manager.ensureChild("/repo", { bootstrap: false })
   store.setState({ session: [session], sessionTotal: 1, limit: 50 })
   const list = vi.fn(
     async (): Promise<{ data?: Session[]; error?: unknown; response?: { status: number } }> => ({
@@ -24,7 +27,7 @@ function setup() {
   )
   const sdk = { session: { list } } as unknown as AxCodeClient
   const refresh = () => refreshDirectorySessionList({ sdk, directory: "/repo", store })
-  return { store, list, refresh }
+  return { manager, store, list, refresh }
 }
 
 describe("refreshDirectorySessionList", () => {
@@ -113,6 +116,150 @@ describe("refreshDirectorySessionList", () => {
     await refresh()
     expect(store.getState().session).toEqual([])
     expect(store.getState().sessionTotal).toBe(0)
+  })
+
+  test("ignores an older overlapping page after a newer refresh has been applied", async () => {
+    const { store, list, refresh } = setup()
+    const removed = { ...session, id: "removed" }
+    const older = Promise.withResolvers<{ data: Session[] }>()
+    list.mockReturnValueOnce(older.promise)
+
+    const first = refresh()
+    await refresh()
+    older.resolve({ data: [session, removed] })
+    await first
+
+    expect(store.getState().session).toEqual([session])
+    expect(store.getState().sessionTotal).toBe(1)
+  })
+
+  test("keeps an event field change that leaves the session timestamp unchanged", async () => {
+    const { store, list, refresh } = setup()
+    const current = { ...session, share: { url: "https://example.test/share" } }
+    list.mockImplementationOnce(async () => {
+      store.setState({ session: [current] })
+      return { data: [session] }
+    })
+
+    await refresh()
+
+    expect(store.getState().session[0]).toBe(current)
+  })
+
+  test("keeps older roots in use outside a full page of newer roots", async () => {
+    const { store, list, refresh } = setup()
+    const idle = { ...session, id: "idle" }
+    store.setState({
+      session: [idle, session],
+      sessionTotal: 2,
+      session_status: { [session.id]: { type: "busy" } },
+    })
+    const page = Array.from({ length: 50 }, (_, index) => ({
+      ...session,
+      id: `new-${index}`,
+      time: { created: 1, updated: 200 + index },
+    }))
+    list.mockResolvedValue({ data: page })
+
+    await refresh()
+
+    expect(store.getState().session).toContain(session)
+    expect(store.getState().session).not.toContain(idle)
+    expect(store.getState().sessionTotal).toBe(51)
+  })
+
+  test("still drops a missing root when the page is complete", async () => {
+    const { store, list, refresh } = setup()
+    const remaining = { ...session, id: "remaining" }
+    store.setState({ session: [remaining, session], sessionTotal: 2 })
+    list.mockResolvedValue({ data: [remaining] })
+
+    await refresh()
+
+    expect(store.getState().session).toEqual([remaining])
+    expect(store.getState().sessionTotal).toBe(1)
+  })
+
+  test("clears stale roots when a running directory becomes empty", async () => {
+    const { store, list, refresh } = setup()
+    store.setState({ status: "complete" })
+    list.mockResolvedValue({ data: [] })
+
+    await refresh()
+
+    expect(store.getState().session).toEqual([])
+    expect(store.getState().sessionTotal).toBe(0)
+  })
+
+  test("does not restore archived sessions returned by the runtime root list", async () => {
+    const { store, list, refresh } = setup()
+    const archived = { ...session, time: { ...session.time, archived: 200 } }
+    list.mockResolvedValue({ data: [archived] })
+
+    await refresh()
+
+    expect(store.getState().session).toEqual([])
+    expect(store.getState().sessionTotal).toBe(0)
+  })
+
+  test("does not overwrite a concurrent unarchive with an archived HTTP row", async () => {
+    const { store, list, refresh } = setup()
+    store.setState({ status: "complete", session: [], sessionTotal: 0 })
+    const archived = { ...session, time: { ...session.time, archived: 200 } }
+    list.mockImplementationOnce(async () => {
+      store.setState({ session: [session], sessionTotal: 1 })
+      return { data: [archived] }
+    })
+
+    await refresh()
+
+    expect(store.getState().session).toEqual([session])
+    expect(store.getState().sessionTotal).toBe(1)
+  })
+
+  test("does not insert a previously unknown row removed by an event during the request", async () => {
+    const { handleEvent } = await import("./sync-context-impl")
+    const { manager, store, list, refresh } = setup()
+    const removed = { ...session, id: "unseen" }
+    const response = Promise.withResolvers<{ data: Session[] }>()
+    list.mockReturnValueOnce(response.promise)
+    const pending = refresh()
+
+    handleEvent(
+      "/repo",
+      { type: "session.updated", properties: { info: { ...removed, time: { ...removed.time, archived: 200 } } } },
+      manager,
+      createEventRoutingIndex(),
+    )
+    response.resolve({ data: [session, removed] })
+    await pending
+    expect(store.getState().session).toEqual([session])
+
+    // A later refresh may discover the session was unarchived.
+    list.mockResolvedValueOnce({ data: [session, removed] })
+    await refresh()
+    expect(store.getState().session).toEqual([session, removed])
+  })
+
+  test("a stale archive event leaves an active session's pending content read intact", async () => {
+    const { handleEvent } = await import("./sync-context-impl")
+    const { manager, store } = setup()
+    const active = { ...session, time: { ...session.time, updated: 300 } }
+    store.setState({ session: [active] })
+    const lease = retainSessionLoad("/repo", session.id)
+
+    try {
+      handleEvent(
+        "/repo",
+        { type: "session.updated", properties: { info: { ...session, time: { ...session.time, archived: 200 } } } },
+        manager,
+        createEventRoutingIndex(),
+      )
+      expect(store.getState().session).toEqual([active])
+      expect(lease.isCurrent()).toBe(true)
+    } finally {
+      lease.release()
+    }
   })
 
   test("repairs a stale total without replacing an unchanged session snapshot", async () => {

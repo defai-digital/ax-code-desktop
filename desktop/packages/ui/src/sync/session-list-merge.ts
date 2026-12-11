@@ -19,7 +19,15 @@ const byId = <T extends SessionListEntry>(a: T, b: T) => (a.id < b.id ? -1 : a.i
 export function mergeSessionListPage<T extends SessionListEntry>(
   page: readonly T[],
   current: readonly T[],
-  knownBeforeRequest?: ReadonlyMap<string, number | undefined>,
+  {
+    knownBeforeRequest,
+    removedDuringRequest,
+    retainOutsidePage,
+  }: {
+    knownBeforeRequest?: ReadonlyMap<string, T>
+    removedDuringRequest?: ReadonlySet<string>
+    retainOutsidePage?: ReadonlySet<string>
+  } = {},
 ): T[] {
   const currentById = new Map(current.map((session) => [session.id, session]))
   const listed = new Set<string>()
@@ -31,23 +39,20 @@ export function mergeSessionListPage<T extends SessionListEntry>(
     if (!currentEntry) {
       // It existed when the request went out and is gone now: the session was deleted or
       // archived while the page was in flight, so the page's copy is stale.
-      if (knownBeforeRequest?.has(session.id)) {
+      if (knownBeforeRequest?.has(session.id) || removedDuringRequest?.has(session.id)) {
         continue
       }
       merged.push(session)
       continue
     }
 
-    // An event applied after the request snapshot wins over the page's older view (a rename,
-    // share state, archive flag): the page was read before that event.
-    const beforeUpdated = knownBeforeRequest?.get(session.id)
     const currentUpdated = currentEntry.time?.updated
     const pageUpdated = session.time?.updated
-    const updatedAfterRequest =
-      typeof beforeUpdated === "number" && typeof currentUpdated === "number" && currentUpdated > beforeUpdated
-    const newerThanPage =
-      typeof currentUpdated === "number" && typeof pageUpdated === "number" && currentUpdated > pageUpdated
-    if (updatedAfterRequest || newerThanPage) {
+    const order =
+      typeof currentUpdated === "number" && typeof pageUpdated === "number" ? currentUpdated - pageUpdated : 0
+    // An event can change session metadata without advancing time.updated.
+    const changedDuringRequest = knownBeforeRequest && knownBeforeRequest.get(session.id) !== currentEntry
+    if (order > 0 || (order === 0 && changedDuringRequest)) {
       merged.push(currentEntry)
       continue
     }
@@ -58,17 +63,12 @@ export function mergeSessionListPage<T extends SessionListEntry>(
     if (listed.has(session.id)) {
       continue
     }
-    // Children are always carried: the page lists roots only.
-    if (session.parentID) {
-      merged.push(session)
-      continue
-    }
-    // A root the page no longer lists was deleted or archived on the server, and the page is
-    // authoritative — but only for the sessions that existed when the page was read. A root this
-    // client first learned about while the request was in flight cannot be in it: the answer came
-    // from an index the request had already read, and dropping it hides a session the user just
-    // created until the runtime's next update for it.
-    if (knownBeforeRequest && !knownBeforeRequest.has(session.id)) {
+    // A full page can omit roots still in use because it only lists the most recent ones.
+    if (
+      session.parentID ||
+      retainOutsidePage?.has(session.id) ||
+      (knownBeforeRequest && knownBeforeRequest.get(session.id) !== session)
+    ) {
       merged.push(session)
     }
   }

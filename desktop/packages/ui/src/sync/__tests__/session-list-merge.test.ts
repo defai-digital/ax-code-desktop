@@ -28,45 +28,56 @@ describe("mergeSessionListPage", () => {
     // The answer comes from an index the request had already read, so a session created during the
     // flight is legitimately missing from it. Dropping it hid the session the user had just created
     // until the runtime's next update for it.
-    const knownBeforeRequest = new Map([["ses_old", 1]])
+    const old = session("ses_old")
+    const knownBeforeRequest = new Map([[old.id, old]])
     const merged = mergeSessionListPage(
       [session("ses_old")],
-      [session("ses_old"), session("ses_new")],
-      knownBeforeRequest,
+      [old, session("ses_new")],
+      { knownBeforeRequest },
     )
 
     expect(merged.map((entry) => entry.id)).toEqual(["ses_new", "ses_old"])
   })
 
   test("still drops a known root the page no longer lists", () => {
-    const knownBeforeRequest = new Map([
-      ["ses_gone", 1],
-      ["ses_old", 1],
-    ])
-    const merged = mergeSessionListPage([session("ses_old")], [session("ses_old"), session("ses_gone")], knownBeforeRequest)
+    const current = [session("ses_old"), session("ses_gone")]
+    const knownBeforeRequest = new Map(current.map((entry) => [entry.id, entry]))
+    const merged = mergeSessionListPage([session("ses_old")], current, { knownBeforeRequest })
 
     expect(merged.map((entry) => entry.id)).toEqual(["ses_old"])
   })
 
   test("does not resurrect a session deleted while the page was in flight", () => {
     // The page was read before the delete; the session is gone from the current store.
-    const knownBeforeRequest = new Map([["ses_gone", 10]])
-    const merged = mergeSessionListPage([session("ses_gone", undefined, 10), session("ses_ok", undefined, 10)], [], knownBeforeRequest)
+    const knownBeforeRequest = new Map([["ses_gone", session("ses_gone", undefined, 10)]])
+    const merged = mergeSessionListPage([session("ses_gone", undefined, 10), session("ses_ok", undefined, 10)], [], {
+      knownBeforeRequest,
+    })
 
     expect(merged.map((entry) => entry.id)).toEqual(["ses_ok"])
   })
 
   test("keeps a local update that landed after the page was read", () => {
     // A rename/share applied while the request was in flight is newer than the page's copy.
-    const knownBeforeRequest = new Map([["ses_a", 10]])
+    const knownBeforeRequest = new Map([["ses_a", session("ses_a", undefined, 10)]])
     const merged = mergeSessionListPage(
       [session("ses_a", undefined, 10)],
       [session("ses_a", undefined, 20)],
-      knownBeforeRequest,
+      { knownBeforeRequest },
     )
 
     expect(merged).toHaveLength(1)
     expect(merged[0].time?.updated).toBe(20)
+  })
+
+  test("lets a newer HTTP row supersede an update that arrived during the request", () => {
+    const before = session("ses_a", undefined, 10)
+    const current = session("ses_a", undefined, 20)
+    const newest = session("ses_a", undefined, 30)
+
+    expect(mergeSessionListPage([newest], [current], { knownBeforeRequest: new Map([[before.id, before]]) })).toEqual([
+      newest,
+    ])
   })
 
   test("returns the listed page when there is nothing local to add", () => {
