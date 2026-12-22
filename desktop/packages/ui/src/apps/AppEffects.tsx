@@ -101,7 +101,8 @@ export function SyncAppEffects({
   useWindowControlsOverlayLayout()
   useKeyboardShortcuts()
   useSupervisionShortcuts()
-  useSessionVisitTracking()
+  // Only the primary window has the tab strip; an embedded chat or a session window must not add tabs to it.
+  useSessionVisitTracking({ openTabs: globalHousekeepingEnabled !== false })
 
   return (
     <>

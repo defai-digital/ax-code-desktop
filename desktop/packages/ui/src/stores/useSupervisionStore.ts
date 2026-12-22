@@ -2,9 +2,12 @@ import { create } from "zustand"
 import { defineStore } from "@/lib/store-registry"
 import { getSafeStorage } from "./utils/safeStorage"
 import type { SupervisionRow } from "@/lib/supervision/rows"
+import { addOpenTab } from "@/lib/supervision/sessionTabs"
 
 const STORAGE_KEY = "oc.supervision.v1"
 const RECENT_LIMIT = 20
+/** Under RECENT_LIMIT, so the visit order can always name the least recently used tab. */
+const OPEN_TAB_LIMIT = 12
 const LAST_VIEWED_LIMIT = 500
 const NAV_HISTORY_LIMIT = 50
 const WORKING_SET_LIMIT = 50
@@ -27,6 +30,8 @@ type PersistedSupervision = {
   /** The right-hand Tools rail is fully collapsed. Secondary controls stay inside it. */
   inspectorCollapsed: boolean
   recentSessionIds: string[]
+  /** Sessions with a tab, in the order they were opened. The order never follows activity. */
+  openTabIds: string[]
   lastViewedAt: Record<string, number>
   workingSets: WorkingSet[]
   activeWorkingSetId: string | null
@@ -56,6 +61,10 @@ export type SupervisionStore = PersistedSupervision & {
   setNeedsYouPopoverOpen: (open: boolean) => void
   /** Record that the user opened a session: moves it to the front of the return stack. */
   recordSessionVisit: (sessionId: string) => void
+  /** Give a session a tab at the end of the strip; a session that already has one keeps its place. */
+  openTab: (sessionId: string) => void
+  /** Remove tabs. This only edits the strip: the sessions themselves are not touched. */
+  closeTabs: (sessionIds: readonly string[]) => void
   /** Record when the user last looked at a session, for the "since you left" strip. */
   markSessionViewed: (sessionId: string, at?: number) => void
   /** Forget when the session was last viewed, so it reads as updated again (like "mark as unread"). */
@@ -81,6 +90,7 @@ const EMPTY: PersistedSupervision = {
   inspectorLabels: false,
   inspectorCollapsed: false,
   recentSessionIds: [],
+  openTabIds: [],
   lastViewedAt: {},
   workingSets: [],
   activeWorkingSetId: null,
@@ -117,6 +127,7 @@ export const readPersistedSupervision = (storage: Storage): PersistedSupervision
       inspectorLabels: parsed.inspectorLabels === true,
       inspectorCollapsed: parsed.inspectorCollapsed === true,
       recentSessionIds: isStringArray(parsed.recentSessionIds) ? parsed.recentSessionIds.slice(0, RECENT_LIMIT) : [],
+      openTabIds: isStringArray(parsed.openTabIds) ? [...new Set(parsed.openTabIds)].slice(0, OPEN_TAB_LIMIT) : [],
       lastViewedAt,
       workingSets,
       activeWorkingSetId,
@@ -136,6 +147,7 @@ const persist = (storage: Storage, state: PersistedSupervision): void => {
         inspectorLabels: state.inspectorLabels,
         inspectorCollapsed: state.inspectorCollapsed,
         recentSessionIds: state.recentSessionIds,
+        openTabIds: state.openTabIds,
         lastViewedAt: state.lastViewedAt,
         workingSets: state.workingSets,
         activeWorkingSetId: state.activeWorkingSetId,
@@ -173,12 +185,16 @@ export const useSupervisionStore = defineStore(
         workingSets,
         activeWorkingSetId,
       } = get()
+      // Every window shares this record. Only a change to the tabs may write them, and it starts from the stored list,
+      // so a window cannot bring back tabs that another one has closed since it opened.
+      const openTabIds = patch.openTabIds ?? readPersistedSupervision(safeStorage).openTabIds
       persist(safeStorage, {
         density,
         boardGroupBy,
         inspectorLabels,
         inspectorCollapsed,
         recentSessionIds,
+        openTabIds,
         lastViewedAt,
         workingSets,
         activeWorkingSetId,
@@ -211,6 +227,16 @@ export const useSupervisionStore = defineStore(
         update({
           recentSessionIds: [sessionId, ...current.filter((id) => id !== sessionId)].slice(0, RECENT_LIMIT),
         })
+      },
+      openTab: (sessionId) => {
+        const shared = readPersistedSupervision(safeStorage).openTabIds
+        const next = addOpenTab(shared, sessionId, get().recentSessionIds, OPEN_TAB_LIMIT)
+        if (next !== shared) update({ openTabIds: next })
+        else if (!get().openTabIds.includes(sessionId)) set({ openTabIds: shared })
+      },
+      closeTabs: (sessionIds) => {
+        const shared = readPersistedSupervision(safeStorage).openTabIds
+        update({ openTabIds: shared.filter((id) => !sessionIds.includes(id)) })
       },
       markSessionViewed: (sessionId, at = Date.now()) => {
         if (!sessionId) return

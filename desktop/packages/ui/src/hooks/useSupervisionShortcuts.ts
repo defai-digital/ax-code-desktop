@@ -9,6 +9,7 @@ import {
   type SupervisionShortcutKind,
 } from "@/lib/supervision/shortcutGuard"
 import { nextNeedsHumanSession } from "@/lib/supervision/sessionState"
+import { resolveSessionTabs } from "@/lib/supervision/sessionTabs"
 import { useSupervisionStore } from "@/stores/useSupervisionStore"
 import { useUIStore } from "@/stores/useUIStore"
 import { useSessionUIStore } from "@/sync/session-ui-store"
@@ -34,7 +35,18 @@ export function useSupervisionShortcuts(): void {
       const known = new Set(rowsRef.current.map((row) => row.sessionId))
       openById(useSupervisionStore.getState().stepNavHistory(delta, (id) => known.has(id)))
     }
-    const actions: Array<{ id: string; kind: SupervisionShortcutKind; run: () => void }> = [
+    // The strip shows nothing below two tabs, so its keys do nothing there either and stay free for other handlers.
+    const tabAt = (index: number) => {
+      if (useUIStore.getState().isMobile) return null
+      const tabs = resolveSessionTabs(useSupervisionStore.getState().openTabIds, rowsRef.current)
+      return tabs.length > 1 ? (tabs[index] ?? null) : null
+    }
+    const actions: Array<{
+      id: string
+      kind: SupervisionShortcutKind
+      available?: () => boolean
+      run: () => void
+    }> = [
       {
         id: "open_mission_control",
         kind: "open-surface",
@@ -61,11 +73,19 @@ export function useSupervisionShortcuts(): void {
       },
       { id: "session_back", kind: "navigate", run: () => stepHistory(-1) },
       { id: "session_forward", kind: "navigate", run: () => stepHistory(1) },
+      // A number key with the modifier edits nothing, so unlike the arrow keys these also work from the composer.
+      ...Array.from({ length: 9 }, (_, index) => ({
+        id: `switch_tab_${index + 1}`,
+        kind: "open-surface" as const,
+        available: () => tabAt(index) !== null,
+        run: () => openById(tabAt(index)?.row.sessionId ?? null),
+      })),
     ]
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return
       const action = actions.find((candidate) => eventMatchesShortcut(event, combo(candidate.id)))
       if (!action || !supervisionShortcutAllowed(action.kind, readShortcutGuardInput(event))) return
+      if (action.available && !action.available()) return
       event.preventDefault()
       event.stopPropagation()
       action.run()
@@ -78,9 +98,11 @@ export function useSupervisionShortcuts(): void {
 
 /**
  * Records which session the user is looking at: the back/forward history and the most-recent list on
- * arrival, and the time they left on departure, which the "since you left" strip compares against.
+ * arrival, and the time they left on departure, which the "since you left" strip compares against. `openTabs` also
+ * gives the session a tab, for the window that shows the tab strip.
  */
-export function useSessionVisitTracking(): void {
+export function useSessionVisitTracking(options: { openTabs: boolean }): void {
+  const { openTabs } = options
   const currentSessionId = useSessionUIStore((state) => state.currentSessionId)
   const previousRef = React.useRef<string | null>(null)
 
@@ -91,9 +113,10 @@ export function useSessionVisitTracking(): void {
     if (currentSessionId) {
       supervision.pushNavHistory(currentSessionId)
       supervision.recordSessionVisit(currentSessionId)
+      if (openTabs) supervision.openTab(currentSessionId)
     }
     previousRef.current = currentSessionId
-  }, [currentSessionId])
+  }, [currentSessionId, openTabs])
 
   React.useEffect(() => {
     const markCurrent = () => {

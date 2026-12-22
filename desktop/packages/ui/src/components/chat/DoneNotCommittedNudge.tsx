@@ -53,7 +53,7 @@ export const DoneNotCommittedNudge: React.FC = React.memo(() => {
 
   const message =
     isDirty && fileCount > 0
-      ? t("chat.turnNextSteps.messageDirty", { count: fileCount })
+      ? t(fileCount === 1 ? "chat.turnNextSteps.messageDirtySingle" : "chat.turnNextSteps.messageDirty", { count: fileCount })
       : t("chat.turnNextSteps.messageIdle")
 
   return (

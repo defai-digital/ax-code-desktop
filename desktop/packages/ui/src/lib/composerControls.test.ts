@@ -19,6 +19,7 @@ import {
   sessionMenuGroup,
   sessionMenuLayout,
 } from "./composerControls"
+import { EXECUTION_MODES } from "@/components/chat/executionModes"
 
 describe("composer and navigation controls", () => {
   test("work mode is an explicit labeled choice and a new chat starts in Agent", () => {
@@ -54,7 +55,11 @@ describe("composer and navigation controls", () => {
       /<DropdownMenuRadioGroup[\s\S]*?isPrimaryExecutionMode\(option\.value\)\)\.map\(renderModeItem\)[\s\S]*?<DropdownMenuSeparator \/>[\s\S]*?!isPrimaryExecutionMode\(option\.value\)\)\.map\(renderModeItem\)[\s\S]*?<\/DropdownMenuRadioGroup>/,
     )
     // Manual no longer shares the pending-permission glyph.
-    expect(execution).toContain('icon: "hand"')
+    expect(EXECUTION_MODES.map((mode) => [mode.value, mode.icon])).toEqual([
+      ["manual", "hand"],
+      ["autonomous", "ax-auto"],
+      ["long-run", "timer"],
+    ])
   })
 
   test("permission auto-accept is a run control with a warning on-state", () => {

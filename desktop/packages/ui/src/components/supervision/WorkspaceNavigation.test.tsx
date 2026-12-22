@@ -21,6 +21,7 @@ vi.mock("@/components/ui/dropdown-menu", () => ({
       {children}
     </button>
   ),
+  DropdownMenuSeparator: () => <hr />,
 }))
 import { useUIStore } from "@/stores/useUIStore"
 import { useSupervisionStore } from "@/stores/useSupervisionStore"
@@ -84,7 +85,7 @@ describe("workspace navigation", () => {
     const context = container.querySelector("[data-workspace-directory]")
     expect(context?.getAttribute("data-workspace-directory")).toBe("/repo/project")
   })
-  test("names the workspace by project, short path and branch", () => {
+  test("names the workspace by project and folder, and keeps the full path in the tooltip", () => {
     act(() => {
       useDirectoryStore.setState({ currentDirectory: "/home/me/code/app/packages/web", homeDirectory: "/home/me" })
       useProjectsStore.setState({
@@ -94,13 +95,25 @@ describe("workspace navigation", () => {
         ],
       } as never)
     })
-    const context = container.querySelector("[data-workspace-directory]")!
-    expect(context.textContent).toContain("App")
-    expect(context.textContent).not.toContain("Code")
-    expect(context.textContent).toContain("~/code/app/packages/web")
-    expect(context.textContent).not.toContain("/home/me")
+    const context = () => container.querySelector("[data-workspace-directory]")!
+    expect(context().textContent).toBe("Appweb")
+    expect(context().getAttribute("title")).toBe("/home/me/code/app/packages/web")
+    act(() => useDirectoryStore.setState({ currentDirectory: "/home/me/code/app" }))
+    expect(context().textContent).toBe("App")
     act(() => useDirectoryStore.setState({ currentDirectory: "/home/me/code/app2" }))
-    expect(container.querySelector("[data-workspace-directory]")!.textContent).not.toContain("App")
+    expect(context().textContent).toBe("Codeapp2")
+  })
+  test("tells two projects with the same name apart by path", () => {
+    act(() => {
+      useDirectoryStore.setState({ currentDirectory: "/home/me/a/app", homeDirectory: "/home/me" })
+      useProjectsStore.setState({
+        projects: [
+          { id: "a", path: "/home/me/a/app", label: "App", addedAt: 0, lastOpenedAt: 0 },
+          { id: "b", path: "/home/me/b/app", label: "App", addedAt: 0, lastOpenedAt: 0 },
+        ],
+      } as never)
+    })
+    expect(container.querySelector("[data-workspace-directory]")!.textContent).toBe("Appa/app")
   })
 })
 
@@ -135,10 +148,10 @@ describe("workspace navigation on mobile", () => {
   const pressed = () =>
     Array.from(container.querySelectorAll('nav button[aria-pressed="true"]')).map((b) => b.textContent ?? "")
 
-  test("Review, Git, Files and Terminal are one menu named after the view it shows", () => {
-    expect(menuButton().textContent).toContain("supervision.navigation.review")
+  test("Changes, Git, Files, Wiki and Terminal are one menu named after the view it shows", () => {
+    expect(menuButton().textContent).toContain("supervision.inspector.changes")
     expect(Array.from(container.querySelectorAll('[role="menuitem"]')).map((item) => item.getAttribute("data-workspace-tool"))).toEqual(
-      ["diff", "git", "files", "terminal", "chat"],
+      ["diff", "git", "files", "wiki", "terminal", "chat"],
     )
     // No separate Review button beside the menu.
     expect(container.querySelectorAll('[data-navigation-level="context"]')).toHaveLength(0)

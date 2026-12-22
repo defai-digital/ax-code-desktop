@@ -1976,6 +1976,10 @@ export const DiffView: React.FC<DiffViewProps> = ({
     )
   }
 
+  const showLanding =
+    isGitRepo === true &&
+    (diffScope === "all" || diffScope === "working" || diffScope === "staged")
+
   return (
     <ReviewHunkScopeProvider id={reviewPaneId} directory={reviewDirectory}>
     <div
@@ -1990,13 +1994,14 @@ export const DiffView: React.FC<DiffViewProps> = ({
       }}
       className="flex h-full flex-col overflow-hidden bg-background outline-none"
       data-review-changes
+      data-review-directory={effectiveDirectory}
       data-review-width={Math.round(paneWidth)}
     >
       <ReviewHunkAnnouncer />
       <ReviewThreadAnchorProvider scope={JSON.stringify([effectiveDirectory, diffScope, currentSessionId])}>
-      {effectiveDirectory ? (
+      {/* The landing row below names the directory itself; the other scopes have no such row. */}
+      {effectiveDirectory && !showLanding ? (
         <div
-          data-review-directory={effectiveDirectory}
           title={effectiveDirectory}
           className="min-w-0 shrink-0 truncate border-b border-border/50 px-3 py-2 typography-meta text-muted-foreground"
           style={{ direction: "rtl", textAlign: "left", unicodeBidi: "plaintext" }}
@@ -2004,7 +2009,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
           {formatPathForDisplay(effectiveDirectory, homeDirectory)}
         </div>
       ) : null}
-      {effectiveDirectory && isGitRepo && (diffScope === "all" || diffScope === "working" || diffScope === "staged") ? (
+      {effectiveDirectory && showLanding ? (
         <ReviewLanding
           key={effectiveDirectory}
           directory={effectiveDirectory}

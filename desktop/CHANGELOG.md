@@ -4,6 +4,24 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Read the AX Wiki beside the conversation. The Wiki tab now lists and searches the pages, shows each page with links to the others, and marks it Current, Stale or Unknown from what the runtime could check. Sources open in Files with changed ones first, and "Ask about this page" writes a draft into the composer without sending it. After a refresh, the tab reports how many pages were added, updated or removed. The official viewer stays available as "Open map".
+- Keep the sessions you open, from any project, as tabs above the conversation. Tabs keep their order, show each session's status mark, and return after a restart. Closing one leaves the session untouched. Cmd/Ctrl+1 to 9, listed in the shortcuts before but without effect, now open them.
+
+### Changed
+
+- Print the execution mode, sandbox and auto-accept states in the composer instead of showing icons alone. A narrow composer groups them behind one labelled control.
+- Show more of the diff in Changes: the worktree, branch and file count share one line with the next action, and the file list opens when an action asks you to confirm it. "Stage reviewed" says how many files it covers.
+- Use one name for each place: Changes for the diff (previously also Diff and Review) and Portfolio for the board (previously also Mission Control).
+- Keep the workspace navigation on one row, and replace the two arrows in the tools rail with one menu that shows labels or hides the rail.
+- Show button labels with their written capitalization instead of forcing lowercase.
+
+### Fixed
+
+- Do not report the sandbox as off before its state has been read.
+- Say "1 file" instead of "1 files" in Changes and in the next-steps notice.
+
 ## [7.30.33] - 2026-12-01
 
 ### Changed

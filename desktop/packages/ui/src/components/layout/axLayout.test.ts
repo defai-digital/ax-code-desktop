@@ -3,6 +3,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { describe, expect, test } from "vitest"
 import { iconSpriteData } from "@/components/icon/sprite"
+import { EXECUTION_MODES } from "@/components/chat/executionModes"
 
 const source = (relativePath: string) =>
   readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", relativePath), "utf8")
@@ -68,7 +69,7 @@ describe("AX Code layout", () => {
       expect(iconSpriteData[name]).toBeTruthy()
     }
     expect(source("chat/WorkModeSelector.tsx")).toContain('agent: "ax-agent"')
-    expect(source("chat/ExecutionModeSelector.tsx")).toContain('icon: "ax-auto"')
+    expect(EXECUTION_MODES.find((mode) => mode.value === "autonomous")?.icon).toBe("ax-auto")
     expect(source("mcp/WebMcpHeaderButton.tsx")).toContain('name="ax-browser"')
   })
 

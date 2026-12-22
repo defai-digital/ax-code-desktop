@@ -68,6 +68,7 @@ export function ReviewLanding({
   const mounted = React.useRef(true)
   const inputContainer = React.useRef<HTMLDivElement>(null)
   const contextId = React.useId()
+  const [listOpen, setListOpen] = React.useState(false)
   const goal = useSessionGoalStore((state) => (sessionId ? (state.goals[sessionId] ?? null) : null))
 
   const branchSignatures = new Map(
@@ -169,7 +170,7 @@ export function ReviewLanding({
   const label =
     action === "stage"
       ? reviewed.length
-        ? t("diffView.landing.stageReviewed")
+        ? t("diffView.landing.stageReviewed", { count: toStage.length })
         : confirmingAll
           ? t("diffView.landing.stageAllConfirm", { count: toStage.length })
           : t("diffView.landing.stageAll", { count: toStage.length })
@@ -178,6 +179,23 @@ export function ReviewLanding({
         : action === "push"
           ? t("diffView.landing.push", { count: ahead, target: tracking ?? t("diffView.landing.noUpstream") })
           : t("diffView.landing.upToDate")
+
+  const scopeCount =
+    action === "push"
+      ? t(ahead === 1 ? "diffView.landing.commitsSingle" : "diffView.landing.commits", { count: ahead })
+      : affected.length > 0
+        ? t(affected.length === 1 ? "diffView.landing.filesSingle" : "diffView.landing.files", {
+            count: affected.length,
+          })
+        : null
+  // Which worktree, branch and files the next action touches. Kept to one line so the diff starts higher.
+  const context = [
+    directory.split(/[\\/]/).filter(Boolean).at(-1),
+    branch || t("diffView.landing.detached"),
+    scopeCount,
+  ]
+    .filter(Boolean)
+    .join(" · ")
 
   React.useEffect(() => {
     mounted.current = true
@@ -202,10 +220,13 @@ export function ReviewLanding({
     if (action === "commit" && !composing) {
       commitSnapshot.current = status
       setComposing(true)
+      setListOpen(true)
       return
     }
     if (action === "stage" && stageAllKey !== null && !confirmingAll) {
       setConfirmAllKey(stageAllKey)
+      // The confirmation names a count; show which files it covers.
+      setListOpen(true)
       return
     }
     busy.current = true
@@ -333,35 +354,12 @@ export function ReviewLanding({
       aria-busy={pending !== null}
       className="shrink-0 border-b border-border/50 px-3 py-2 space-y-2"
     >
-      <div id={contextId} className="typography-meta text-muted-foreground break-words">
-        <span title={directory}>{directory.split(/[\\/]/).filter(Boolean).at(-1)}</span>
-        {" · "}
-        {branch || t("diffView.landing.detached")}
-        {" · "}
-        {action === "push"
-          ? t("diffView.landing.commits", { count: ahead })
-          : t("diffView.landing.files", { count: affected.length })}
-      </div>
       {/* What the work was for, beside what it changed and what checked it: the decision needs all three. */}
       {goal && sessionWork ? (
         <div data-landing-goal>
           <SupervisionGoalLine goal={goal} className="typography-meta text-muted-foreground" />
         </div>
       ) : null}
-      {affected.length > 0 && (
-        <details open className="typography-meta">
-          <summary className="cursor-pointer">
-            {t("diffView.landing.selectedFiles", { count: affected.length })}
-          </summary>
-          <ul className="max-h-24 overflow-auto text-muted-foreground">
-            {affected.map((file) => (
-              <li key={file.path} className="break-all">
-                {file.path}
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
       {status && committedOnly.length > 0 && (
         <details className="typography-meta">
           <summary>{t("diffView.landing.alreadyCommitted", { count: committedOnly.length })}</summary>
@@ -383,6 +381,32 @@ export function ReviewLanding({
         </div>
       )}
       <div className="flex flex-wrap items-center gap-2">
+        {affected.length > 0 ? (
+          <details
+            open={listOpen}
+            onToggle={(event) => setListOpen(event.currentTarget.open)}
+            className="min-w-0 typography-meta text-muted-foreground open:w-full"
+          >
+            <summary id={contextId} className="cursor-pointer break-words" title={directory}>
+              {context}
+            </summary>
+            <ul className="max-h-24 overflow-auto">
+              {affected.map((file) => (
+                <li key={file.path} className="break-all">
+                  {file.path}
+                </li>
+              ))}
+            </ul>
+          </details>
+        ) : (
+          <span
+            id={contextId}
+            title={directory}
+            className="min-w-0 break-words typography-meta text-muted-foreground"
+          >
+            {context}
+          </span>
+        )}
         <Button
           type="button"
           size="sm"

@@ -673,12 +673,14 @@ const buildMarkdownComponents = ({
   previewLabel,
   previewTitle,
   isStreaming = false,
+  resolveInternalLink,
 }: {
   syntaxTheme: { [key: string]: React.CSSProperties }
   onPreviewLoopback?: (url: string) => void
   previewLabel?: string
   previewTitle?: string
   isStreaming?: boolean
+  resolveInternalLink?: (href: string) => (() => void) | null
 }): Components => ({
   table({ children, ...props }) {
     return <TableWrapper className={props.className}>{children}</TableWrapper>
@@ -883,6 +885,24 @@ const buildMarkdownComponents = ({
     )
   },
   a({ href, children, ...props }) {
+    const openInternal = href ? resolveInternalLink?.(href) : null
+    if (openInternal) {
+      return (
+        <a
+          {...props}
+          href="#"
+          data-internal-link={href}
+          onClick={(event) => {
+            event.preventDefault()
+            openInternal()
+          }}
+          // There is no address behind the link, so a middle click must not open a window for "#".
+          onAuxClick={(event) => event.preventDefault()}
+        >
+          {children}
+        </a>
+      )
+    }
     const targetHref = getSafeMarkdownHref(href)
     const isExternal = Boolean(targetHref)
     const isLoopback = Boolean(targetHref && onPreviewLoopback && isLoopbackHttpUrl(targetHref))
@@ -1577,6 +1597,8 @@ const SimpleMarkdownRendererImpl: React.FC<{
   mermaidControls?: MermaidControlOptions
   allowMermaidWheelZoom?: boolean
   enableFileReferences?: boolean
+  /** Opens a link the caller owns, such as a wiki page linking to another; null leaves the link as it is. Keep it stable. */
+  resolveInternalLink?: (href: string) => (() => void) | null
 }> = ({
   content,
   className,
@@ -1586,6 +1608,7 @@ const SimpleMarkdownRendererImpl: React.FC<{
   onShowPopup,
   allowMermaidWheelZoom = false,
   enableFileReferences = true,
+  resolveInternalLink,
 }) => {
   const { editor } = useRuntimeAPIs()
   const renderedContent = React.useMemo(
@@ -1609,7 +1632,10 @@ const SimpleMarkdownRendererImpl: React.FC<{
   })
   useExternalLinkInteractions({ containerRef, enabled: !disableLinkSafety })
   const syntaxTheme = React.useMemo(() => generateSyntaxTheme(currentTheme), [currentTheme])
-  const markdownComponents = React.useMemo(() => buildMarkdownComponents({ syntaxTheme }), [syntaxTheme])
+  const markdownComponents = React.useMemo(
+    () => buildMarkdownComponents({ syntaxTheme, resolveInternalLink }),
+    [syntaxTheme, resolveInternalLink],
+  )
   const markdownBlocks = useStableMarkdownBlocks(renderedContent, false, `simple:${variant}`)
 
   const markdownClassName =
@@ -1639,6 +1665,7 @@ export const SimpleMarkdownRenderer = React.memo(SimpleMarkdownRendererImpl, (pr
     prev.stripFrontmatter === next.stripFrontmatter &&
     prev.onShowPopup === next.onShowPopup &&
     prev.allowMermaidWheelZoom === next.allowMermaidWheelZoom &&
-    prev.enableFileReferences === next.enableFileReferences
+    prev.enableFileReferences === next.enableFileReferences &&
+    prev.resolveInternalLink === next.resolveInternalLink
   )
 })

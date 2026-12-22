@@ -37,6 +37,53 @@ export const STUB_OBJECT_ROUTES = {
   "/path": { home: "/tmp", state: "/tmp", config: "/tmp", worktree: "/tmp", directory: "/tmp" },
 }
 
+const wikiPage = (path, title, purpose, markdown, overrides = {}) => ({
+  id: `page:${path}`,
+  path,
+  title,
+  purpose,
+  summary: purpose,
+  generatedAt: "2026-12-01T10:00:00.000Z",
+  sources: ["layout.txt"],
+  stale: 0,
+  unknown: 0,
+  changed: [],
+  omitted: { sources: 0, stale: 0, unknown: 0 },
+  related: [],
+  markdown,
+  truncated: false,
+  ...overrides,
+})
+
+/** A small finished wiki for the journeys that open one. Its only source is the file the journey commits. */
+const STUB_WIKI_ROUTES = {
+  "/experimental/wiki-maintenance": { phase: "ready", reason: "complete", completed: 0, total: 0, revision: 1 },
+  "/experimental/wiki-visualization": {
+    schemaVersion: 1,
+    snapshot: "sha256:e2e",
+    scope: "wiki-manifest",
+    codeRelationships: "unavailable",
+    nodes: [],
+    edges: [],
+    omitted: { nodes: 0, edges: 0 },
+    pages: [
+      wikiPage(
+        "modules/layout.md",
+        "Layout module",
+        "How the layout fixture is put together.",
+        "# Layout module\n\nStarts from `layout.txt`. See the [quickstart](../quickstart.md).\n\n## Parts\n\n- One file\n- One line",
+        { stale: 1, changed: ["layout.txt"] },
+      ),
+      wikiPage(
+        "quickstart.md",
+        "Quickstart",
+        "Where to start in this repository.",
+        "# Quickstart\n\nRead the [layout module](modules/layout.md) first.",
+      ),
+    ],
+  },
+}
+
 export const STUB_SCENARIO_ENV = "AX_CODE_DESKTOP_E2E_SCENARIO_PATH"
 export const STUB_REPLIES_ENV = "AX_CODE_DESKTOP_E2E_REPLIES_PATH"
 
@@ -64,7 +111,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const nodePath = require('node:path');
 const LIST_ROUTES = new Set(${JSON.stringify(STUB_LIST_ROUTES)});
-const OBJECT_ROUTES = ${JSON.stringify(STUB_OBJECT_ROUTES)};
+const OBJECT_ROUTES = ${JSON.stringify({ ...STUB_OBJECT_ROUTES, ...STUB_WIKI_ROUTES })};
 const STEP_ROUTE = ${JSON.stringify(E2E_STEP_ROUTE)};
 const args = process.argv.slice(2);
 if (args[0] !== 'serve') {

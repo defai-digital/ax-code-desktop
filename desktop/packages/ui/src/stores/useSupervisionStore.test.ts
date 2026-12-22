@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest"
+import { beforeEach, describe, expect, test } from "vitest"
 
 import { pruneLastViewed, readPersistedSupervision, useSupervisionStore } from "./useSupervisionStore"
 
@@ -118,5 +118,53 @@ describe("markSessionUnread", () => {
     const before = useSupervisionStore.getState().lastViewedAt
     useSupervisionStore.getState().markSessionUnread("missing")
     expect(useSupervisionStore.getState().lastViewedAt).toBe(before)
+  })
+})
+
+describe("open session tabs", () => {
+  const stored = () => readPersistedSupervision(localStorage).openTabIds
+  beforeEach(() => {
+    localStorage.clear()
+    useSupervisionStore.setState({ openTabIds: [], recentSessionIds: [] })
+  })
+
+  test("keeps the order tabs were opened in and survives a restart", () => {
+    const { openTab } = useSupervisionStore.getState()
+    openTab("a")
+    openTab("b")
+    openTab("a")
+    expect(useSupervisionStore.getState().openTabIds).toEqual(["a", "b"])
+    expect(stored()).toEqual(["a", "b"])
+  })
+
+  test("a window that never changes tabs cannot write back tabs closed elsewhere", () => {
+    useSupervisionStore.getState().openTab("a")
+    useSupervisionStore.getState().openTab("b")
+    // Another window closed "a" after this one read the record.
+    const record = JSON.parse(localStorage.getItem("oc.supervision.v1")!)
+    localStorage.setItem("oc.supervision.v1", JSON.stringify({ ...record, openTabIds: ["b"] }))
+    useSupervisionStore.getState().markSessionViewed("b", 5)
+    expect(stored()).toEqual(["b"])
+  })
+
+  test("a second main window edits the shared list, not the copy it started with", () => {
+    useSupervisionStore.getState().openTab("a")
+    useSupervisionStore.getState().openTab("b")
+    // Another window closed "b" and opened "c" after this one read the record.
+    const record = JSON.parse(localStorage.getItem("oc.supervision.v1")!)
+    localStorage.setItem("oc.supervision.v1", JSON.stringify({ ...record, openTabIds: ["a", "c"] }))
+    useSupervisionStore.getState().openTab("d")
+    expect(stored()).toEqual(["a", "c", "d"])
+    expect(useSupervisionStore.getState().openTabIds).toEqual(["a", "c", "d"])
+
+    localStorage.setItem("oc.supervision.v1", JSON.stringify({ ...record, openTabIds: ["a", "c", "d", "e"] }))
+    useSupervisionStore.getState().closeTabs(["a"])
+    expect(stored()).toEqual(["c", "d", "e"])
+  })
+
+  test("ignores a damaged list instead of losing the rest of the record", () => {
+    const state = readPersistedSupervision(storageWith('{"density":"compact","openTabIds":["a",3]}'))
+    expect(state.openTabIds).toEqual([])
+    expect(state.density).toBe("compact")
   })
 })

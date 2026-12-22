@@ -77,7 +77,7 @@ function Preview({ theme, name }: { theme: Theme; name: string }) {
           {t("settings.openchamber.visual.createTheme.previewBody")}
         </p>
         <span
-          className="mt-3 inline-block rounded-[10px] border px-3.5 py-1.5 typography-ui-label font-medium lowercase"
+          className="mt-3 inline-block rounded-[10px] border px-3.5 py-1.5 typography-ui-label font-medium"
           style={{
             backgroundColor: `color-mix(in srgb, ${colors.primary.base} ${theme.metadata.variant === "dark" ? 16 : 10}%, ${theme.metadata.variant === "dark" ? "transparent" : colors.surface.background})`,
             color: colors.primary.base,

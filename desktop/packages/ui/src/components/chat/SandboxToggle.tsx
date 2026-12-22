@@ -12,12 +12,15 @@ interface SandboxToggleProps {
   iconSizeClass?: string
   /** When true, wraps the control in a tooltip (composer footer). */
   withTooltip?: boolean
+  /** Print the state beside the icon. */
+  showLabel?: boolean
 }
 
 export const SandboxToggle: React.FC<SandboxToggleProps> = ({
   className,
   iconSizeClass = "h-[18px] w-[18px]",
   withTooltip = true,
+  showLabel = false,
 }) => {
   const { t } = useI18n()
   const currentDirectory = useDirectoryStore((s) => s.currentDirectory)
@@ -36,7 +39,11 @@ export const SandboxToggle: React.FC<SandboxToggleProps> = ({
   }, [currentDirectory, loadSandbox])
 
   const isOn = sandbox === true
-  const label = isOn ? t("chat.chatInput.sandbox.on") : t("chat.chatInput.sandbox.off")
+  // A state that was never read is not "off": name the control without claiming either.
+  const label =
+    sandbox === undefined
+      ? t("chat.chatInput.sandbox.title")
+      : t(isOn ? "chat.chatInput.sandbox.on" : "chat.chatInput.sandbox.off")
   // A failed read leaves the value unset (the store clears pending without
   // writing a state). Treat unknown as off and let the click write instead of
   // leaving the control disabled forever with no way to retry.
@@ -61,7 +68,8 @@ export const SandboxToggle: React.FC<SandboxToggleProps> = ({
         }
       }}
       className={cn(
-        "flex h-7 w-7 flex-shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none transition-colors",
+        "flex h-7 flex-shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none transition-colors",
+        showLabel ? "gap-1 px-1.5 typography-micro" : "w-7",
         "hover:bg-interactive-hover hover:text-foreground",
         "focus-visible:ring-2 focus-visible:ring-[var(--interactive-focus-ring)]",
         "disabled:cursor-not-allowed disabled:opacity-50",
@@ -73,6 +81,7 @@ export const SandboxToggle: React.FC<SandboxToggleProps> = ({
         name={pending ? "loader-4" : isOn ? "shield-check" : "lock-unlock"}
         className={cn(iconSizeClass, "flex-shrink-0", pending && "animate-spin")}
       />
+      {showLabel ? <span className="max-w-[9rem] truncate">{label}</span> : null}
     </button>
   )
 

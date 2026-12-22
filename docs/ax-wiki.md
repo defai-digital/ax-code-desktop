@@ -1,8 +1,8 @@
 # AX Wiki on AX Code Desktop
 
 AX Wiki is the AX Code runtime's source-backed repository wiki. The runtime compiles and maintains it, judges its
-freshness, and injects it into agent prompts. Desktop displays it, polls maintenance, forwards explicit refresh
-requests, and opens the official viewer window. This page is the routing contract for agents working in this
+freshness, and injects it into agent prompts. Desktop shows its pages beside the conversation, polls maintenance,
+forwards explicit refresh requests, and opens the official viewer window. This page is the routing contract for agents working in this
 repository: it records where status, problems, design, and evidence live, and deliberately does not copy volatile
 status into prose.
 
@@ -12,7 +12,7 @@ status into prose.
 | ------------------------------------------------------------------- | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Generation, page plan, source hashes, freshness, lint, status       | AX Code runtime      | `ax-code wiki …`; runtime pinned in `config/ax-code-runtime.json`                                                                                                             |
 | `<repo_wiki>` prompt injection and the runtime AX-WIKI block        | AX Code runtime      | runtime-managed; see [Freshness and source authority](#freshness-and-source-authority)                                                                                        |
-| Wiki tab, maintenance polling, Build/Refresh, viewer launch         | Desktop              | `desktop/packages/ui/src/components/views/WikiGraphView.tsx`, `desktop/packages/ui/src/components/views/wiki/useWikiGraph.ts`, `desktop/packages/electron/src/wiki-viewer.js` |
+| Wiki tab, page reader, maintenance polling, Build/Refresh, viewer launch | Desktop         | `desktop/packages/ui/src/components/views/WikiGraphView.tsx`, `desktop/packages/ui/src/components/views/wiki/WikiReader.tsx`, `desktop/packages/ui/src/lib/wiki/pages.ts`, `desktop/packages/ui/src/components/views/wiki/useWikiGraph.ts`, `desktop/packages/electron/src/wiki-viewer.js` |
 | Generated pages and manifest                                        | runtime build output | `.ax-wiki/` (gitignored)                                                                                                                                                      |
 | Agent routing contract                                              | this document        | `docs/ax-wiki.md`                                                                                                                                                             |
 
@@ -20,9 +20,15 @@ Desktop does not compile or validate pages itself. Build wiki / Refresh only for
 the viewer is a sandboxed window that loads a temporary offline export produced by `wiki viz --export`. The tab owns a single maintenance poll (1500 ms at
 audit time) and refetches the visualization only when the runtime reports a new revision.
 
-Design intent: Desktop owns presentation and lifecycle; the runtime owns content, validation, and rendering. The tab
-therefore forwards refresh and launches the canonical viewer instead of shipping a second wiki renderer, and any page
-format or graph defect is fixed in the runtime, not worked around in Desktop.
+Design intent: the wiki is a reference tool beside the conversation. Desktop owns presentation and lifecycle; the
+runtime owns content, validation, and the graph. The tab reads the page text the runtime already returns with the
+visualization and renders it with the chat's Markdown renderer. It adds only what helps the task at hand: search,
+freshness, sources that open in Files, and a drafted question that names the page file. The graph itself stays in the
+canonical viewer. Desktop does not draw it, chart coverage, or edit pages, and any page format or graph defect is fixed
+in the runtime, not worked around in Desktop.
+
+Freshness labels follow the runtime's per-page counts. A page is Current only when it cites sources and none of them,
+including those omitted from the response, is stale or unchecked. The date a page was written never makes it Current.
 
 ## Freshness and source authority
 
@@ -77,9 +83,8 @@ The following wiki-specific findings are durable until their owners close them:
 
 - The recorded audit found a healthy wiki with `freshness: stale` and a manifest well behind `HEAD`; exact page and
   commit numbers, plus the per-page result, live in the report rather than here.
-- `wiki viz --export` fails with `Invalid graph text` on this repository at runtime 7.30.1 and 7.27.0. The Desktop
-  viewer therefore cannot open a snapshot even while `wiki status` reports `healthy: yes`. See
-  [Known failure: viewer export](#known-failure-viewer-export).
+- `wiki viz --export` failed with `Invalid graph text` on this repository at runtime 7.30.1 and 7.27.0. It succeeds at
+  the pinned runtime 7.31.10. See [Resolved failure: viewer export](#resolved-failure-viewer-export).
 - Generated pages can carry superseded pins and false workflow claims inherited from stale source files; regenerate
   them and correct stale tracked sources, never patch generated output by hand.
 - The `<repo_wiki>` block is runtime-versioned. Treat any status it reports as navigation only and re-check it.
@@ -115,9 +120,12 @@ Rules that follow from this:
   work, and do not add them to CI gates.
 - If a page disagrees with code: trust the code, name the stale page, and suggest `ax-code wiki update`.
 
-## Known failure: viewer export
+## Resolved failure: viewer export
 
-Symptom, at this repository's root:
+Resolved at runtime 7.31.10: the export below completes at this repository's root (checked 2026-12-22). The record stays
+because older runtimes, reached through `AX_CODE_BINARY` or an older `ax-code` on `PATH`, still fail this way.
+
+Symptom on the affected runtimes:
 
 ```sh
 ax-code wiki viz --export /tmp/ax-wiki.html
@@ -140,15 +148,15 @@ audit report. In short:
   `desktop/packages/electron/scripts/verify-packaged-electron.test.mjs:12`, both multi-line destructured `require`
   calls.
 
-Consequences:
+Consequences on the affected runtimes:
 
-- "Open official Wiki viewer" fails even though the wiki is present and healthy. Desktop classifies this as
+- "Open map" fails even though the wiki is present and healthy. Desktop classifies this as
   `export_incompatible`, distinct from a missing wiki or unavailable runtime, and keeps the runtime defect visible
   instead of recommending another build.
 - Reading `.ax-wiki/*.md` directly and refreshing pages still work; the export failure does not make the wiki stale
   and is not evidence that generation is broken.
 - The defect belongs to the AX Code runtime's wiki graph builder. Desktop must not copy, patch, or pre-process the
-  runtime's graph code to work around it; the fix ships with the runtime pin.
+  runtime's graph code to work around it; the fix shipped with the runtime.
 
 ## Evidence map
 

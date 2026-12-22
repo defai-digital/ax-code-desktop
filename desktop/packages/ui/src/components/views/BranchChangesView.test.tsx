@@ -481,7 +481,7 @@ describe("branch review scope", () => {
     expect(container.textContent).toContain("Already committed (1)")
     expect(screen.getByRole("button", { name: "Stage all 2" })).toBeTruthy()
     fireEvent.click(screen.getByRole("checkbox", { name: "Mark a.ts as viewed" }))
-    fireEvent.click(screen.getByRole("button", { name: "Stage all reviewed" }))
+    fireEvent.click(screen.getByRole("button", { name: "Stage 1 reviewed" }))
     await flush()
     expect(gitApi.stageGitFiles).toHaveBeenCalledExactlyOnceWith(DIRECTORY, ["src/a.ts"])
     expect(screen.getByRole("button", { name: "Commit 1 staged files" })).toBeTruthy()
@@ -554,7 +554,7 @@ describe("branch review scope", () => {
           })),
         })
       }
-      fireEvent.click(screen.getByRole("button", { name: "Stage all reviewed" }))
+      fireEvent.click(screen.getByRole("button", { name: "Stage 1 reviewed" }))
       await flush()
       expect(gitApi.stageGitFiles).not.toHaveBeenCalled()
     },

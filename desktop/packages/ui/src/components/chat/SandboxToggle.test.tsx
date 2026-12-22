@@ -65,6 +65,22 @@ describe("SandboxToggle unknown state", () => {
     expect(sandbox.setSandbox).toHaveBeenCalledWith("/repo", true)
   })
 
+  test("prints on or off only once the state has been read", () => {
+    const shown = () => {
+      act(() => {
+        root.render(<SandboxToggle key={String(sandbox.sandboxByDirectory["/repo"])} withTooltip={false} showLabel />)
+      })
+      const button = container.querySelector("button")!
+      expect(button.getAttribute("aria-label")).toBe(button.textContent)
+      return button.textContent
+    }
+    expect(shown()).toBe("chat.chatInput.sandbox.title")
+    sandbox.sandboxByDirectory["/repo"] = false
+    expect(shown()).toBe("chat.chatInput.sandbox.off")
+    sandbox.sandboxByDirectory["/repo"] = true
+    expect(shown()).toBe("chat.chatInput.sandbox.on")
+  })
+
   test("stays disabled while the read is in flight", () => {
     sandbox.pendingByDirectory["/repo"] = true
     render()

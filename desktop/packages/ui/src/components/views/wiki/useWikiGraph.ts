@@ -54,6 +54,9 @@ export function useWikiGraph(directory: string) {
   const [snapshot, setSnapshot] = React.useState<DirectoryLoad | null>(null)
   const [maintenanceState, setMaintenanceState] = React.useState<DirectoryMaintenance | null>(null)
   const [refreshing, setRefreshing] = React.useState(false)
+  // The maintenance revision whose pages are on screen. Status is published before the pages it announces are read,
+  // so "ready" alone does not mean the new pages have arrived.
+  const [settled, setSettled] = React.useState<{ directory: string; revision: number } | null>(null)
   const revisionRef = React.useRef<number | null>(null)
   const reloadFailures = React.useRef<ReloadFailures>({ revision: null, count: 0 })
   // Bumps when a refresh starts and when it publishes. A poll records the value it
@@ -145,6 +148,7 @@ export function useWikiGraph(directory: string) {
             // A previous project's read can settle after the next poll chain resets the refs.
             if (!stopped && activeScope.current === scope && write === maintenanceWrite.current) {
               settleRevisionReload(revisionRef, reloadFailures, revision, loaded)
+              if (loaded) setSettled({ directory: scope.directory, revision })
             }
           }
         }
@@ -184,6 +188,7 @@ export function useWikiGraph(directory: string) {
       const loaded = await readVisualization(true)
       if (outcome.status === "started" && activeScope.current === scope) {
         settleRevisionReload(revisionRef, reloadFailures, outcome.maintenance.revision, loaded)
+        if (loaded) setSettled({ directory: scope.directory, revision: outcome.maintenance.revision })
       }
       return outcome
     } finally {
@@ -191,5 +196,6 @@ export function useWikiGraph(directory: string) {
     }
   }, [scope, readVisualization])
 
-  return { load, maintenance, refreshing, requestRefresh }
+  const settledRevision = settled?.directory === directory ? settled.revision : null
+  return { load, maintenance, refreshing, settledRevision, requestRefresh }
 }

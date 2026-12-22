@@ -111,6 +111,28 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe("review to landing", () => {
+  test("keeps the file list closed until an action needs it confirmed", async () => {
+    setStatus({ files: [file("a.ts")] })
+    const { container } = render(<Harness />)
+    const list = () => container.querySelector("details")!
+    expect(list().open).toBe(false)
+    expect(list().querySelector("summary")?.textContent).toBe("example · topic · 1 file")
+    expect(list().querySelector("summary")?.getAttribute("title")).toBe(directory)
+    fireEvent.click(button("Stage all 1"))
+    expect(list().open).toBe(true)
+    expect(list().textContent).toContain("a.ts")
+    expect(git.stageGitFiles).not.toHaveBeenCalled()
+  })
+
+  test("shows what a commit takes while its message is written", async () => {
+    setStatus({ files: [file("a.ts", "M", " "), file("b.ts", "M", " ")] })
+    const { container } = render(<Harness />)
+    expect(container.querySelector("details")!.open).toBe(false)
+    fireEvent.click(button("Commit 2 staged files"))
+    expect(container.querySelector("details")!.open).toBe(true)
+    expect(container.querySelector("summary")?.textContent).toContain("2 files")
+  })
+
   test.each(["stage", "commit"])("%s preflight bypasses cached status and rejects an external HEAD change", async (action) => {
     setStatus({ files: [file("a.ts", action === "commit" ? "M" : " ", action === "commit" ? " " : "M")] })
     const shown = status
@@ -198,9 +220,9 @@ describe("review to landing", () => {
     mark("/other", "all", files[4].path, reviewFileSignature(files[4], "all"), true)
     mark(directory, "all", files[5].path, reviewFileSignature(files[5], "all"), true)
     const { container } = render(<Harness />)
-    expect(container.textContent).toContain("example · topic · 1 files")
+    expect(container.textContent).toContain("example · topic · 1 file")
     expect(Array.from(container.querySelectorAll("li"), (li) => li.textContent)).toEqual(["reviewed.ts"])
-    fireEvent.click(button("Stage all reviewed"))
+    fireEvent.click(button("Stage 1 reviewed"))
     await flush()
     expect(git.stageGitFiles).toHaveBeenCalledWith(directory, ["reviewed.ts"])
     expect(button("Commit 2 staged files")).toBeTruthy()
@@ -213,7 +235,7 @@ describe("review to landing", () => {
       .getState()
       .setViewed(directory, "working", entry.path, reviewFileSignature(entry, "working"), true)
     const { rerender } = render(<Harness initialScope="working" />)
-    fireEvent.click(button("Stage all reviewed"))
+    fireEvent.click(button("Stage 1 reviewed"))
     await flush()
     expect(git.stageGitFiles).toHaveBeenCalledWith(directory, ["a.ts"])
     rerender(<Harness initialScope="staged" key="staged" />)
@@ -297,14 +319,14 @@ describe("review to landing", () => {
     useReviewProgressStore.getState().setViewed(directory, "all", entry.path, reviewFileSignature(entry, "all"), true)
     git.stageGitFiles.mockRejectedValueOnce(new Error("Index locked"))
     render(<Harness />)
-    fireEvent.click(button("Stage all reviewed"))
+    fireEvent.click(button("Stage 1 reviewed"))
     await flush()
     expect(error.mock.calls).toEqual([["Index locked"]])
-    expect(button("Stage all reviewed").disabled).toBe(false)
+    expect(button("Stage 1 reviewed").disabled).toBe(false)
     expect(
       useReviewProgressStore.getState().isViewed(directory, "all", entry.path, reviewFileSignature(entry, "all")),
     ).toBe(true)
-    fireEvent.click(button("Stage all reviewed"))
+    fireEvent.click(button("Stage 1 reviewed"))
     await flush()
     expect(git.stageGitFiles).toHaveBeenCalledTimes(2)
     expect(button("Commit 1 staged files")).toBeTruthy()
@@ -348,13 +370,13 @@ describe("review to landing", () => {
     mark(directory, "all", entry.path, reviewFileSignature(entry, "all"), true)
     mark(directory, "all", countsOnly.path, reviewFileSignature(countsOnly, "all"), true)
     const { container } = render(<Harness />)
-    expect(container.textContent).toContain("example · topic · 1 files")
+    expect(container.textContent).toContain("example · topic · 1 file")
     // An agent rewrites the reviewed file before the click; the cached status still shows the reviewed content.
     git.getGitStatus.mockImplementationOnce(async () => ({
       ...status,
       files: [{ ...entry, worktreeBlobId: blobId("rewritten") }, countsOnly],
     }))
-    fireEvent.click(button("Stage all reviewed"))
+    fireEvent.click(button("Stage 1 reviewed"))
     await flush()
     expect(git.stageGitFiles).not.toHaveBeenCalled()
     expect(error).toHaveBeenCalledWith(
@@ -486,7 +508,8 @@ describe("landing from a session or turn scope", () => {
   }
   // Content ids are hashed asynchronously; under load that takes more than one tick.
   const untilReviewed = async () => {
-    for (let attempt = 0; attempt < 50 && !screen.queryByRole("button", { name: "Stage all reviewed" }); attempt += 1) await flush()
+    const ready = () => screen.queryAllByRole("button").some((item) => /^Stage \d+ reviewed$/.test(item.textContent ?? ""))
+    for (let attempt = 0; attempt < 50 && !ready(); attempt += 1) await flush()
   }
   const markAll = (scope: string, diff: ReviewLandingSessionDiff) => {
     for (const entry of diff.files) useReviewProgressStore.getState().setViewed(directory, scope, entry.path, entry.signature, true)
@@ -540,7 +563,7 @@ describe("landing from a session or turn scope", () => {
       "removed.ts",
       "created.ts",
     ])
-    fireEvent.click(button("Stage all reviewed"))
+    fireEvent.click(button("Stage 3 reviewed"))
     await flush()
     expect(git.stageGitFiles).toHaveBeenCalledWith(directory, ["kept.ts", "removed.ts", "created.ts"])
   })
@@ -552,7 +575,7 @@ describe("landing from a session or turn scope", () => {
     render(<SessionHarness diff={diff} />)
     await untilReviewed()
     git.getGitStatus.mockImplementation(async () => ({ ...status, files: [live("kept.ts", "rewritten\n")] }))
-    fireEvent.click(button("Stage all reviewed"))
+    fireEvent.click(button("Stage 1 reviewed"))
     await flush()
     expect(git.stageGitFiles).not.toHaveBeenCalled()
     expect(error).toHaveBeenCalledWith(

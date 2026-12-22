@@ -39,6 +39,7 @@ import { SnippetAutocomplete, type SnippetAutocompleteHandle } from "./SnippetAu
 import { cn, formatDirectoryName, isMacOS } from "@/lib/utils"
 import { ModelControls } from "./ModelControls"
 import { ExecutionModeSelector } from "./ExecutionModeSelector"
+import { ComposerRunSettings } from "./ComposerRunSettings"
 import { AgentTeamRow } from "./AgentTeamRow"
 import { WorkModeSelector } from "./WorkModeSelector"
 import { SandboxToggle } from "./SandboxToggle"
@@ -175,6 +176,8 @@ const EMPTY_MESSAGES: Message[] = []
 const PASTE_LINK_URL_PATTERN = /^(https?:\/\/|mailto:)\S+$/i
 const INLINE_SKILL_TOKEN_PATTERN = /(^|\s)\/([a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)/g
 const COMPACT_CHAT_PLACEHOLDER_MAX_WIDTH = 560
+/** Below this the run settings share one control: printing each state would leave no room for the model name. */
+const LABELLED_RUN_SETTINGS_MIN_WIDTH = 680
 const renameFileForAttachmentCitation = (file: File, filename: string): File => {
   if (file.name === filename) {
     return file
@@ -580,6 +583,8 @@ type PermissionAutoAcceptButtonProps = {
   permissionAutoAcceptEnabled: boolean
   handlePermissionAutoAcceptToggle: () => void
   withTooltip?: boolean
+  /** Print the state beside the icon. */
+  showLabel?: boolean
 }
 
 const PermissionAutoAcceptButton = React.memo(function PermissionAutoAcceptButton(
@@ -592,6 +597,7 @@ const PermissionAutoAcceptButton = React.memo(function PermissionAutoAcceptButto
     permissionAutoAcceptEnabled,
     handlePermissionAutoAcceptToggle,
     withTooltip = false,
+    showLabel = false,
   } = props
 
   const ariaLabel = permissionAutoAcceptEnabled
@@ -609,6 +615,7 @@ const PermissionAutoAcceptButton = React.memo(function PermissionAutoAcceptButto
       className={cn(
         footerIconButtonClass,
         "rounded-md",
+        showLabel && "w-auto gap-1 px-1.5 typography-micro",
         // On approves every permission request in the session, so it reads as a warning, not a
         // quiet icon. Off stays at full strength: "off" must not look like "unavailable".
         permissionAutoAcceptEnabled
@@ -629,6 +636,15 @@ const PermissionAutoAcceptButton = React.memo(function PermissionAutoAcceptButto
       title={ariaLabel}
     >
       <Icon name={permissionAutoAcceptEnabled ? "shield-check" : "shield"} className={cn(iconSizeClass)} />
+      {showLabel ? (
+        <span className="max-w-[10rem] truncate">
+          {t(
+            permissionAutoAcceptEnabled
+              ? "chat.chatInput.permissionAutoAccept.shortOn"
+              : "chat.chatInput.permissionAutoAccept.shortOff",
+          )}
+        </span>
+      ) : null}
     </button>
   )
 
@@ -1068,6 +1084,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({ onOpenSettings, scrollTo
   const setSessionAutoAccept = usePermissionStore((state) => state.setSessionAutoAccept)
   const composerHighlightRef = React.useRef<HTMLDivElement | null>(null)
   const [isNarrowComposer, setIsNarrowComposer] = React.useState(false)
+  const [groupsRunSettings, setGroupsRunSettings] = React.useState(false)
   const [attachmentPreview, setAttachmentPreview] = React.useState<ToolPopupContent>({
     open: false,
     title: "",
@@ -1101,6 +1118,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({ onOpenSettings, scrollTo
     const updateWidth = (width: number) => {
       const next = width > 0 && width < COMPACT_CHAT_PLACEHOLDER_MAX_WIDTH
       setIsNarrowComposer((prev) => (prev === next ? prev : next))
+      setGroupsRunSettings(width > 0 && width < LABELLED_RUN_SETTINGS_MIN_WIDTH)
     }
 
     updateWidth(element.clientWidth)
@@ -4960,15 +4978,26 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({ onOpenSettings, scrollTo
                       className="ml-0.5 flex flex-shrink-0 items-center gap-0.5 rounded-lg border border-[var(--interactive-border)] p-px"
                     >
                       <WorkModeSelector iconSizeClass={iconSizeClass} />
-                      <ExecutionModeSelector iconSizeClass={iconSizeClass} />
-                      <SandboxToggle iconSizeClass={iconSizeClass} />
-                      <PermissionAutoAcceptButton
-                        footerIconButtonClass={footerIconButtonClass}
-                        iconSizeClass={iconSizeClass}
-                        permissionAutoAcceptEnabled={permissionAutoAcceptEnabled}
-                        handlePermissionAutoAcceptToggle={handlePermissionAutoAcceptToggle}
-                        withTooltip
-                      />
+                      {groupsRunSettings ? (
+                        <ComposerRunSettings
+                          iconSizeClass={iconSizeClass}
+                          autoAccept={permissionAutoAcceptEnabled}
+                          onToggleAutoAccept={handlePermissionAutoAcceptToggle}
+                        />
+                      ) : (
+                        <>
+                          <ExecutionModeSelector iconSizeClass={iconSizeClass} showLabel />
+                          <SandboxToggle iconSizeClass={iconSizeClass} showLabel />
+                          <PermissionAutoAcceptButton
+                            footerIconButtonClass={footerIconButtonClass}
+                            iconSizeClass={iconSizeClass}
+                            permissionAutoAcceptEnabled={permissionAutoAcceptEnabled}
+                            handlePermissionAutoAcceptToggle={handlePermissionAutoAcceptToggle}
+                            withTooltip
+                            showLabel
+                          />
+                        </>
+                      )}
                     </div>
                   </div>
                   <div className={cn("flex items-center flex-1 justify-end", footerGapClass, "md:gap-x-3")}>

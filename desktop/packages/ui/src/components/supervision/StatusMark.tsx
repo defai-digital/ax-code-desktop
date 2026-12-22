@@ -2,8 +2,8 @@ import { cn } from "@/lib/utils"
 
 /**
  * The supervision status shapes. Each state has its own outline, so a state stays readable in greyscale and under
- * red-green colour blindness; the status colour only reinforces it. A mark never stands alone: the state word is
- * printed next to it in the foreground colour.
+ * red-green colour blindness; the status colour only reinforces it. The state word is
+ * printed next to it in the foreground colour, except in session tabs, which carry it in their name and tooltip.
  */
 export type StatusMarkKind = "needs" | "review" | "failed" | "stale" | "running" | "idle"
 

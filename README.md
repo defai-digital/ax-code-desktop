@@ -152,7 +152,7 @@ data and credentials.
 
 - **Sessions** — run AX Code chat in a full workspace, queue messages, keep long-running work visible, branch or fork
   a conversation and open a focused mini-chat window for one session.
-- **Supervision** — Mission Control shows which sessions need you across projects; Review changes opens the current
+- **Supervision** — Portfolio shows which sessions need you across projects; Review changes opens the current
   project's diff.
 - **Git and review** — stage, commit, push, pull, merge and rebase; read diffs inline or stacked; switch branches and
   worktrees; open a pull request from the review.

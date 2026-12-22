@@ -161,7 +161,31 @@ describe("useWikiGraph", () => {
   })
 })
 
+const graph = { schemaVersion: 1, snapshot: "s5", nodes: [], edges: [] }
+
 describe("useWikiGraph revision reloads", () => {
+  test("a revision settles only when its pages have been read", async () => {
+    await render("/repo")
+    expect(latest.settledRevision).toBeNull()
+
+    let resolvePages: (value: unknown) => void = () => {}
+    wiki.maintenance.mockResolvedValue({ status: "reported", maintenance: status({ phase: "ready", revision: 4 }) })
+    wiki.visualization.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolvePages = resolve
+      }),
+    )
+    await flushPoll()
+    expect(latest.maintenance).toMatchObject({ phase: "ready", revision: 4 })
+    expect(latest.settledRevision).toBeNull()
+
+    await act(async () => resolvePages({ status: "graph", graph }))
+    expect(latest.settledRevision).toBe(4)
+
+    await render("/other")
+    expect(latest.settledRevision).toBeNull()
+  })
+
   test("a failed silent reload retries the same revision on the next sample", async () => {
     await render("/repo")
     await flushPoll()
@@ -174,7 +198,6 @@ describe("useWikiGraph revision reloads", () => {
     expect(wiki.visualization).toHaveBeenCalledTimes(3)
     expect(latest.load).toEqual({ status: "missing" })
 
-    const graph = { schemaVersion: 1, snapshot: "s5", nodes: [], edges: [] }
     wiki.visualization.mockResolvedValue({ status: "graph", graph })
     await flushPoll()
     expect(wiki.visualization).toHaveBeenCalledTimes(4)

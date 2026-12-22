@@ -444,13 +444,20 @@ export const CommandPalette: React.FC = () => {
           if (currentDirectory) openContextOverview(currentDirectory)
         }),
       },
+      {
+        id: "open-wiki",
+        title: t("splitPane.tab.wiki"),
+        icon: <Icon name="book-open" className="mr-2 h-4 w-4" />,
+        searchText: `${t("splitPane.tab.wiki")} ${t("wiki.reader.pages")} ax wiki documentation`,
+        onSelect: run(() => void openBesideChat("wiki")),
+      },
       ...(currentDirectory && canUseLocalElectronDesktopIPC()
         ? [
             {
               id: "open-wiki-viewer",
-              title: t("wiki.graph.openViewer"),
+              title: `${t("splitPane.tab.wiki")}: ${t("wiki.graph.openViewer")}`,
               icon: <Icon name="node-tree" className="mr-2 h-4 w-4" />,
-              searchText: `${t("wiki.graph.title")} ${t("wiki.graph.openViewer")} wiki graph`,
+              searchText: `${t("wiki.graph.openViewer")} wiki graph viewer`,
               onSelect: run(() => {
                 void invokeDesktop("desktop_open_wiki_viewer", { directory: currentDirectory }).catch(() => {
                   toast.error(t("wiki.graph.viewerFailed"))

@@ -2,6 +2,21 @@ import React, { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 vi.mock("@/lib/i18n", () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+// The rail menu's items are rendered inline: what is tested is what they do to the rail.
+vi.mock("@/components/ui/dropdown-menu", () => ({
+  DropdownMenu: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  DropdownMenuTrigger: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  DropdownMenuContent: ({ children }: { children: React.ReactNode }) => <div role="menu">{children}</div>,
+  DropdownMenuItem: ({
+    children,
+    onSelect,
+    ...rest
+  }: { children: React.ReactNode; onSelect?: () => void } & Record<string, unknown>) => (
+    <button type="button" role="menuitem" onClick={() => onSelect?.()} {...rest}>
+      {children}
+    </button>
+  ),
+}))
 vi.mock("@/hooks/useSupervisionRows", () => ({ useSupervisionRow: () => ({ evidence: { files: 120 } }) }))
 const sessionWindow = vi.hoisted(() => ({
   available: false,
@@ -43,32 +58,34 @@ describe("inspector labeled navigation", () => {
     container.remove()
   })
   const action = (name: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!
-  test("expands labels without replacing controls, keeps focus, and preserves badge and terminal dock", () => {
-    const toggle = action("supervision.inspector.tools: supervision.inspector.showLabels")
+  const item = (name: "labels" | "hide") => container.querySelector<HTMLButtonElement>(`[data-inspector-${name}]`)!
+  test("one menu shows labels without replacing controls, and preserves badge and terminal dock", () => {
     const diff = action("supervision.inspector.changes")
-    toggle.focus()
-    act(() => toggle.click())
-    expect(document.activeElement).toBe(toggle)
-    expect(toggle.getAttribute("aria-expanded")).toBe("true")
+    expect(diff.textContent).not.toContain("supervision.inspector.changes")
+    act(() => item("labels").click())
+    expect(useSupervisionStore.getState().inspectorLabels).toBe(true)
     expect(action("supervision.inspector.changes")).toBe(diff)
     expect(diff.textContent).toContain("supervision.inspector.changes")
     expect(diff.textContent).toContain("99+")
-    expect(container.querySelectorAll("button[aria-pressed]")).toHaveLength(7)
-    expect(container.querySelector('button[aria-label="wiki.graph.title"]')).toBeNull()
+    expect(container.querySelectorAll("button[aria-pressed]")).toHaveLength(8)
     act(() => action("splitPane.tab.terminal").click())
     expect(useUIStore.getState().isBottomTerminalOpen).toBe(true)
     expect(useUIStore.getState().splitPaneRightTab).toBe("files")
     act(() => action("splitPane.tab.terminal").click())
     expect(useUIStore.getState().isBottomTerminalOpen).toBe(false)
   })
-  test("Escape collapses labels and returns focus to the toggle", () => {
-    const toggle = action("supervision.inspector.tools: supervision.inspector.showLabels")
-    act(() => toggle.click())
+  test("offers the wiki beside the conversation", () => {
+    act(() => action("splitPane.tab.wiki").click())
+    expect(useUIStore.getState().splitPaneEnabled).toBe(true)
+    expect(useUIStore.getState().splitPaneRightTab).toBe("wiki")
+  })
+  test("Escape collapses labels and returns focus to the rail menu button", () => {
+    act(() => item("labels").click())
     const diff = action("supervision.inspector.changes")
     diff.focus()
     act(() => diff.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })))
-    expect(toggle.getAttribute("aria-expanded")).toBe("false")
-    expect(document.activeElement).toBe(toggle)
+    expect(useSupervisionStore.getState().inspectorLabels).toBe(false)
+    expect(document.activeElement).toBe(action("supervision.inspector.tools"))
   })
   test("views toggle beside chat and respect an unsaved editor guard", () => {
     act(() => action("supervision.inspector.changes").click())
@@ -86,9 +103,8 @@ describe("inspector labeled navigation", () => {
   })
   test("collapses fully and reopens without closing the conversation beside it", () => {
     act(() => useUIStore.setState({ splitPaneEnabled: true, splitPaneRightTab: "plan" }))
-    const collapse = action("supervision.inspector.tools")
-    expect(collapse.getAttribute("aria-pressed")).toBeNull()
-    act(() => collapse.click())
+    expect(action("supervision.inspector.tools").getAttribute("aria-pressed")).toBeNull()
+    act(() => item("hide").click())
     expect(useSupervisionStore.getState().inspectorCollapsed).toBe(true)
     expect(useUIStore.getState().splitPaneEnabled).toBe(true)
     expect(useUIStore.getState().splitPaneRightTab).toBe("plan")
@@ -97,7 +113,7 @@ describe("inspector labeled navigation", () => {
     const reopen = action("supervision.inspector.tools")
     expect(reopen.getAttribute("aria-expanded")).toBe("false")
     act(() => reopen.click())
-    expect(container.querySelectorAll("button[aria-pressed]")).toHaveLength(7)
+    expect(container.querySelectorAll("button[aria-pressed]")).toHaveLength(8)
     expect(useUIStore.getState().splitPaneRightTab).toBe("plan")
   })
   test("opens the current session in its own window from the tools rail", () => {
@@ -109,7 +125,7 @@ describe("inspector labeled navigation", () => {
     })
     const button = container.querySelector<HTMLButtonElement>("[data-open-session-window]")
     expect(button?.getAttribute("aria-pressed")).toBeNull()
-    expect(container.querySelectorAll("button[aria-pressed]")).toHaveLength(7)
+    expect(container.querySelectorAll("button[aria-pressed]")).toHaveLength(8)
     act(() => button?.click())
     expect(sessionWindow.open).toHaveBeenCalledWith(
       { sessionId: "ses_1", directory: "/repo/project" },

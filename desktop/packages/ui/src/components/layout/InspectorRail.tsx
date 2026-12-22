@@ -2,6 +2,12 @@ import React from "react"
 
 import { Icon } from "@/components/icon/Icon"
 import type { IconName } from "@/components/icon/icons"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useSupervisionRow } from "@/hooks/useSupervisionRows"
 import { useI18n } from "@/lib/i18n"
@@ -23,7 +29,7 @@ type RailEntry = {
     | "splitPane.tab.git"
     | "splitPane.tab.plan"
     | "splitPane.tab.context"
-    | "wiki.graph.title"
+    | "splitPane.tab.wiki"
     | "splitPane.tab.terminal"
     | "splitPane.tab.board"
   shortcutId?: string
@@ -36,6 +42,7 @@ const ENTRIES: RailEntry[] = [
   { view: "board", icon: "git-pull-request", labelKey: "splitPane.tab.board" },
   { view: "plan", icon: "list-check-2", labelKey: "splitPane.tab.plan" },
   { view: "context", icon: "layout-column", labelKey: "splitPane.tab.context" },
+  { view: "wiki", icon: "book-open", labelKey: "splitPane.tab.wiki" },
 ]
 
 const TERMINAL_ENTRY: RailEntry = {
@@ -147,7 +154,8 @@ export const InspectorRail: React.FC = () => {
       aria-label={t("supervision.inspector.tools")}
       data-expanded={expanded}
       onKeyDown={(event) => {
-        if (event.key === "Escape" && expanded) {
+        // The rail menu renders in a portal, but its events still bubble here: its Escape only closes the menu.
+        if (event.key === "Escape" && expanded && event.currentTarget.contains(event.target as Node)) {
           event.preventDefault()
           event.stopPropagation()
           setExpanded(false)
@@ -157,31 +165,34 @@ export const InspectorRail: React.FC = () => {
       className="inspector-rail flex flex-shrink-0 flex-col items-center gap-1 overflow-y-auto border-l border-border/40 bg-background p-1"
       data-inspector-rail="true"
     >
-      <button
-        type="button"
-        aria-expanded={true}
-        aria-label={t("supervision.inspector.tools")}
-        title={t("supervision.inspector.tools")}
-        onClick={() => setCollapsed(true)}
-        className="flex min-h-8 w-full items-center justify-center rounded-md text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        <Icon name="arrow-right-s" className="h-4 w-4 shrink-0" aria-hidden="true" />
-      </button>
-      <button
-        ref={toggleRef}
-        type="button"
-        onClick={() => setExpanded(!expanded)}
-        aria-expanded={expanded}
-        aria-label={`${t("supervision.inspector.tools")}: ${t(expanded ? "supervision.inspector.hideLabels" : "supervision.inspector.showLabels")}`}
-        title={t(expanded ? "supervision.inspector.hideLabels" : "supervision.inspector.showLabels")}
-        className={cn(
-          "flex min-h-10 w-full items-center justify-center rounded-md px-1 py-1 typography-micro text-muted-foreground hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          expanded ? "gap-2" : "flex-col gap-0.5",
-        )}
-      >
-        <Icon name={expanded ? "arrow-right-s" : "arrow-left-s"} className="h-4 w-4 shrink-0" aria-hidden="true" />
-        <span className="min-w-0 max-w-full [overflow-wrap:anywhere]">{t("supervision.inspector.tools")}</span>
-      </button>
+      {/* One control for the rail itself: two chevrons pointing opposite ways read as one broken toggle. */}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            ref={toggleRef}
+            type="button"
+            aria-label={t("supervision.inspector.tools")}
+            title={t("supervision.inspector.tools")}
+            className={cn(
+              "flex min-h-8 w-full items-center gap-2 rounded-md px-2 py-1 text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              expanded ? "justify-start" : "justify-center",
+            )}
+          >
+            <Icon name="more" className="h-4 w-4 shrink-0" aria-hidden="true" />
+            {expanded ? (
+              <span className="min-w-0 text-left typography-meta">{t("supervision.inspector.tools")}</span>
+            ) : null}
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem data-inspector-labels onSelect={() => setExpanded(!expanded)}>
+            {t(expanded ? "supervision.inspector.hideLabels" : "supervision.inspector.showLabels")}
+          </DropdownMenuItem>
+          <DropdownMenuItem data-inspector-hide onSelect={() => setCollapsed(true)}>
+            {t("supervision.inspector.hide")}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
       {ENTRIES.map(renderEntry)}
       <div className="my-1 h-px w-5 bg-border/60" aria-hidden="true" />
       {renderEntry(TERMINAL_ENTRY)}

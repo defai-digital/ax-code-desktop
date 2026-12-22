@@ -20,8 +20,11 @@ chat sessions, supervision across projects, file review, diffs, Git, terminals, 
 ### Supervision and navigation
 
 - **Workspace** opens the current conversation.
-- **Portfolio** opens Mission Control over the existing project and session state, showing what needs you. Mission
-  Control can also pop out into its own window.
+- **Portfolio** opens a board over the existing project and session state, showing what needs you. It can also pop out
+  into its own window.
+- **Session tabs** keep the sessions you opened, from any project, above the conversation. Closing a tab leaves the
+  session untouched.
+- **Wiki** reads the repository's AX Wiki beside the conversation, with each page's freshness and sources.
 - **Session views** offers the session grid; **Review changes** opens the current project's changes.
 - The new-session page lists Projects before starter suggestions. Three starters show at first; **Show more** reveals
   the rest, including project starters.

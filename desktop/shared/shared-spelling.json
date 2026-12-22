@@ -89,7 +89,8 @@
     "terminalView.quickKeys.escape",
     "terminalView.quickKeys.tabAria",
     "webmcp.browser.addressPlaceholder",
-    "chat.agentTeam.qa"
+    "chat.agentTeam.qa",
+    "splitPane.tab.wiki"
   ],
   "fr": [
     "supervision.missionControl.pr.label",
@@ -219,7 +220,6 @@
     "settings.view.home.cards.agents.title",
     "settings.view.home.cards.plugins.title",
     "snippets.source.global",
-    "splitPane.tab.diff",
     "splitPane.tab.plan",
     "splitPane.tab.terminal",
     "terminalView.stream.processExitedWithSignal",
@@ -229,7 +229,8 @@
     "settings.hooks.list.badge.protocol",
     "settings.hooks.list.source.pack",
     "webmcp.tools.kind.script",
-    "webmcp.pages.title"
+    "webmcp.pages.title",
+    "diffView.landing.commitsSingle"
   ],
   "de": [
     "supervision.missionControl.pr.label",
@@ -333,7 +334,6 @@
     "settings.view.home.cards.plugins.title",
     "sidebarFilesTree.dialog.namePlaceholder",
     "sortableTabsStrip.aria.tabs",
-    "splitPane.tab.diff",
     "splitPane.tab.plan",
     "splitPane.tab.terminal",
     "chat.fileMentionAutocomplete.context.commit",
@@ -438,14 +438,15 @@
     "settings.view.badge.beta",
     "sidebarFilesTree.dialog.rootFallback",
     "snippets.source.global",
-    "splitPane.tab.diff",
     "splitPane.tab.terminal",
     "chat.fileMentionAutocomplete.context.commit",
     "chat.fileMentionAutocomplete.context.commitLabel",
     "githubBoard.filter.labelPlaceholder",
     "settings.hooks.file.status.valid",
     "settings.hooks.list.badge.protocol",
-    "webmcp.tools.compare.input"
+    "webmcp.tools.compare.input",
+    "diffView.landing.commitsSingle",
+    "diffView.landing.filesSingle"
   ],
   "pt-BR": [
     "supervision.missionControl.pr.label",
@@ -525,7 +526,6 @@
     "settings.view.badge.beta",
     "settings.view.home.cards.plugins.title",
     "snippets.source.global",
-    "splitPane.tab.diff",
     "splitPane.tab.terminal",
     "chat.fileMentionAutocomplete.context.commit",
     "chat.fileMentionAutocomplete.context.commitLabel",
@@ -533,7 +533,8 @@
     "githubBoard.tab.pulls",
     "settings.page.hooks.title",
     "settings.hooks.list.badge.protocol",
-    "webmcp.tools.kind.script"
+    "webmcp.tools.kind.script",
+    "diffView.landing.commitsSingle"
   ],
   "it": [
     "supervision.missionControl.pr.label",
@@ -615,12 +616,13 @@
     "settings.skills.catalog.add.field.repository",
     "settings.skills.catalog.shared.field.repository",
     "settings.view.badge.beta",
-    "splitPane.tab.diff",
     "chat.fileMentionAutocomplete.context.commit",
     "chat.fileMentionAutocomplete.context.commitLabel",
     "settings.hooks.list.badge.protocol",
     "webmcp.tools.kind.script",
-    "webmcp.tools.compare.input"
+    "webmcp.tools.compare.input",
+    "diffView.landing.filesSingle",
+    "diffView.landing.commitsSingle"
   ],
   "ru": [
     "branchPickerDialog.badge.worktree",
@@ -632,7 +634,6 @@
     "sessions.scheduledTasks.editor.time.period.am",
     "sessions.scheduledTasks.editor.time.period.pm",
     "sidebarFilesTree.dialog.rootFallback",
-    "splitPane.tab.diff",
     "settings.hooks.list.badge.protocol"
   ],
   "tr": [
@@ -664,7 +665,6 @@
     "settings.projects.page.section.worktree",
     "settings.providers.custom.models.item",
     "settings.view.badge.beta",
-    "splitPane.tab.diff",
     "splitPane.tab.plan",
     "splitPane.tab.terminal",
     "chat.fileMentionAutocomplete.context.commit",
@@ -706,11 +706,11 @@
     "settings.projects.page.section.worktree",
     "settings.providers.page.auth.privateGpuTokenLabel",
     "settings.view.badge.beta",
-    "splitPane.tab.diff",
     "splitPane.tab.terminal",
     "chat.fileMentionAutocomplete.context.commit",
     "chat.fileMentionAutocomplete.context.commitLabel",
-    "settings.hooks.list.badge.protocol"
+    "settings.hooks.list.badge.protocol",
+    "diffView.landing.commitsSingle"
   ],
   "es": [
     "supervision.missionControl.pr.label",
@@ -785,7 +785,6 @@
     "settings.usage.sidebar.total",
     "settings.view.badge.beta",
     "snippets.source.global",
-    "splitPane.tab.diff",
     "splitPane.tab.plan",
     "splitPane.tab.terminal",
     "chat.fileMentionAutocomplete.context.commit",
@@ -793,7 +792,8 @@
     "githubBoard.tab.pulls",
     "settings.page.hooks.title",
     "settings.hooks.list.badge.protocol",
-    "webmcp.tools.kind.script"
+    "webmcp.tools.kind.script",
+    "diffView.landing.commitsSingle"
   ],
   "zh-TW": [
     "settings.hooks.list.badge.protocol"

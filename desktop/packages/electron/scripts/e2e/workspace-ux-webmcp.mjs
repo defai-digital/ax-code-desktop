@@ -145,7 +145,7 @@ const outcome = await runHarness({
       await viewport(1600)
       await openInspectorChanges(audit)
       await audit.wait(visible("[data-split-inspector]"), "review inspector")
-      await audit.wait(`document.querySelector('[data-review-directory]')?.title === ${JSON.stringify(directory)}`, "restored project directory in Review")
+      await audit.wait(`document.querySelector('[data-review-directory]')?.dataset.reviewDirectory === ${JSON.stringify(directory)}`, "restored project directory in Review")
       await audit.click("Focus panel")
       await audit.wait(
         'document.querySelector("[data-panel-focused=true]") && getComputedStyle(document.querySelector("[data-split-chat]")).display === "none"',
@@ -226,11 +226,57 @@ const outcome = await runHarness({
       await selectSession(backgroundSession)
       await audit.wait(`!${backgroundRow}.querySelector(${JSON.stringify(unread)})`, "opened session is read")
       await capture("sidebar-read-after-opening")
+
+      // Both sessions now have a tab. The strip keeps their order, and closing a tab leaves the session itself alone.
+      const tab = (id) => `[data-session-tab="${id}"]`
+      const tabIds = `JSON.stringify(Array.from(document.querySelectorAll("[data-session-tab]")).map(e => e.dataset.sessionTab))`
+      const openedTabs = JSON.parse(await session.evaluate(tabIds))
+      if (!openedTabs.includes(e2e.scenario.session.id) || !openedTabs.includes(backgroundSession.id))
+        throw new Error(`Session tabs are missing an opened session: ${openedTabs}`)
+      await session.evaluate(`document.querySelector('${tab(e2e.scenario.session.id)} [data-session-tab-open]').click(); true`)
+      await waitForChatSession(audit, e2e.scenario.session.id, "tab opens its session")
+      if ((await session.evaluate(tabIds)) !== JSON.stringify(openedTabs)) throw new Error("Opening a tab reordered the strip")
+      await capture("session-tabs-light-1280")
+      await viewport(1600)
+      await capture("session-tabs-light-1600")
+      await viewport(1280)
+
+      await audit.click("Wiki", { role: "button" })
+      await audit.wait('document.querySelectorAll("[data-wiki-page]").length === 2', "wiki page list")
+      await capture("wiki-light-1280")
+      await session.evaluate(`document.querySelector('[data-wiki-page="modules/layout.md"]').click(); true`)
+      await audit.wait(
+        `document.querySelector('[data-wiki-article="modules/layout.md"]')?.checkVisibility() && document.activeElement?.textContent === "Layout module"`,
+        "wiki page opened with focus on its title",
+      )
+      await audit.wait(`Boolean(document.querySelector('[data-wiki-source="layout.txt"] button'))`, "wiki source can be opened")
+      await capture("wiki-page-light-1280")
+      await session.evaluate(`document.querySelector('[data-internal-link="../quickstart.md"]').click(); true`)
+      await audit.wait(`Boolean(document.querySelector('[data-wiki-article="quickstart.md"]')?.checkVisibility())`, "wiki link stays in the reader")
+      await audit.click("Ask about this page", { role: "button" })
+      await audit.wait(
+        `document.querySelector('textarea[aria-label="Message input"]')?.value.includes(".ax-wiki/quickstart.md")`,
+        "wiki question is drafted, not sent",
+      )
+      await viewport(1600)
+      await capture("wiki-light-1600")
+
+      await session.evaluate(`document.querySelector('${tab(backgroundSession.id)} button:not([data-session-tab-open])').click(); true`)
+      await audit.wait(`!document.querySelector('${tab(backgroundSession.id)}')`, "tab closed")
+      await audit.wait(`Boolean(${backgroundRow}?.checkVisibility())`, "the session outlives its tab")
+      await audit.click("Settings")
+      await audit.page("Appearance")
+      await audit.click("Dark")
+      await audit.wait('document.documentElement.classList.contains("dark")', "dark theme")
+      await audit.click("Close settings")
+      await audit.wait(`!(${visible("[data-settings-view]")})`, "settings visually closed")
+      await viewport(1280)
+      await capture("wiki-dark-1280")
       return {
         name: "workspace-ux",
         ok: true,
         detail:
-          "Panel handoffs preserve the draft, and session rows distinguish review from unread activity",
+          "Panel handoffs preserve the draft, session rows distinguish review from unread activity, tabs keep their order, and the wiki drafts a question",
       }
     },
   ],
