@@ -21,6 +21,7 @@ All notable changes to this project will be documented in this file.
 
 - Do not report the sandbox as off before its state has been read.
 - Say "1 file" instead of "1 files" in Changes and in the next-steps notice.
+- Tell screen readers how many files changed on the Changes tool, and show the exact number in its tooltip.
 
 ## [7.30.33] - 2026-12-01
 

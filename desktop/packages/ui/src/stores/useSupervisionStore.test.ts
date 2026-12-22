@@ -162,6 +162,34 @@ describe("open session tabs", () => {
     expect(stored()).toEqual(["c", "d", "e"])
   })
 
+  test("past the limit, a tab just used in another window outlives one nobody has visited for longer", () => {
+    const { openTab, recordSessionVisit } = useSupervisionStore.getState()
+    const ids = Array.from({ length: 12 }, (_, index) => `s${index}`)
+    for (const id of ids) {
+      recordSessionVisit(id)
+      openTab(id)
+    }
+    // Another window goes back to "s0", the tab this window visited longest ago.
+    const record = JSON.parse(localStorage.getItem("oc.supervision.v1")!)
+    const recentSessionIds = ["s0", ...record.recentSessionIds.filter((id: string) => id !== "s0")]
+    localStorage.setItem("oc.supervision.v1", JSON.stringify({ ...record, recentSessionIds }))
+    // An unrelated write from this window must not put its own order back.
+    useSupervisionStore.getState().markSessionViewed("s11", 5)
+    recordSessionVisit("new")
+    openTab("new")
+    expect(stored()).toEqual(["s0", ...ids.slice(2), "new"])
+  })
+
+  test("a visit in another window is stored but does not enter this window's recent list", () => {
+    const { recordSessionVisit } = useSupervisionStore.getState()
+    recordSessionVisit("a")
+    const record = JSON.parse(localStorage.getItem("oc.supervision.v1")!)
+    localStorage.setItem("oc.supervision.v1", JSON.stringify({ ...record, recentSessionIds: ["other", "a"] }))
+    recordSessionVisit("b")
+    expect(useSupervisionStore.getState().recentSessionIds).toEqual(["b", "a"])
+    expect(readPersistedSupervision(localStorage).recentSessionIds).toEqual(["b", "other", "a"])
+  })
+
   test("ignores a damaged list instead of losing the rest of the record", () => {
     const state = readPersistedSupervision(storageWith('{"density":"compact","openTabIds":["a",3]}'))
     expect(state.openTabIds).toEqual([])

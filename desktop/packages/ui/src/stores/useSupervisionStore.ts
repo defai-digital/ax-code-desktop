@@ -167,27 +167,34 @@ export const pruneLastViewed = (map: Record<string, number>, limit = LAST_VIEWED
 
 const newWorkingSetId = (): string => `ws_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
 
+/** The most recent visit first, each session once. */
+const withVisit = (recentSessionIds: readonly string[], sessionId: string): string[] =>
+  [sessionId, ...recentSessionIds.filter((id) => id !== sessionId)].slice(0, RECENT_LIMIT)
+
 const safeStorage = getSafeStorage()
 
 export const useSupervisionStore = defineStore(
   "useSupervisionStore",
   { domain: "supervision", tier: "app" },
   create<SupervisionStore>((set, get) => {
-    const update = (patch: Partial<PersistedSupervision>) => {
+    const update = (patch: Partial<PersistedSupervision>, sharedRecentSessionIds?: string[]) => {
       set(patch)
       const {
         density,
         boardGroupBy,
         inspectorLabels,
         inspectorCollapsed,
-        recentSessionIds,
         lastViewedAt,
         workingSets,
         activeWorkingSetId,
       } = get()
+      const stored = readPersistedSupervision(safeStorage)
       // Every window shares this record. Only a change to the tabs may write them, and it starts from the stored list,
       // so a window cannot bring back tabs that another one has closed since it opened.
-      const openTabIds = patch.openTabIds ?? readPersistedSupervision(safeStorage).openTabIds
+      const openTabIds = patch.openTabIds ?? stored.openTabIds
+      // The stored visit order covers every window, because it decides which tab gives way. `recentSessionIds` in
+      // memory stays this window's own, so its recent list does not fill with sessions opened elsewhere.
+      const recentSessionIds = sharedRecentSessionIds ?? stored.recentSessionIds
       persist(safeStorage, {
         density,
         boardGroupBy,
@@ -222,15 +229,14 @@ export const useSupervisionStore = defineStore(
       setNeedsYouPopoverOpen: (open) => set({ needsYouPopoverOpen: open }),
       recordSessionVisit: (sessionId) => {
         if (!sessionId) return
-        const current = get().recentSessionIds
-        if (current[0] === sessionId) return
-        update({
-          recentSessionIds: [sessionId, ...current.filter((id) => id !== sessionId)].slice(0, RECENT_LIMIT),
-        })
+        const own = get().recentSessionIds
+        const shared = readPersistedSupervision(safeStorage).recentSessionIds
+        if (own[0] === sessionId && shared[0] === sessionId) return
+        update({ recentSessionIds: withVisit(own, sessionId) }, withVisit(shared, sessionId))
       },
       openTab: (sessionId) => {
-        const shared = readPersistedSupervision(safeStorage).openTabIds
-        const next = addOpenTab(shared, sessionId, get().recentSessionIds, OPEN_TAB_LIMIT)
+        const { openTabIds: shared, recentSessionIds } = readPersistedSupervision(safeStorage)
+        const next = addOpenTab(shared, sessionId, recentSessionIds, OPEN_TAB_LIMIT)
         if (next !== shared) update({ openTabIds: next })
         else if (!get().openTabIds.includes(sessionId)) set({ openTabIds: shared })
       },

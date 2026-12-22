@@ -1,7 +1,11 @@
 import React, { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
-vi.mock("@/lib/i18n", () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+vi.mock("@/lib/i18n", () => ({
+  useI18n: () => ({
+    t: (key: string, params?: { count?: number }) => (params?.count === undefined ? key : `${key}:${params.count}`),
+  }),
+}))
 // The rail menu's items are rendered inline: what is tested is what they do to the rail.
 vi.mock("@/components/ui/dropdown-menu", () => ({
   DropdownMenu: ({ children }: { children: React.ReactNode }) => <>{children}</>,
@@ -17,7 +21,8 @@ vi.mock("@/components/ui/dropdown-menu", () => ({
     </button>
   ),
 }))
-vi.mock("@/hooks/useSupervisionRows", () => ({ useSupervisionRow: () => ({ evidence: { files: 120 } }) }))
+const evidence = vi.hoisted(() => ({ files: 120 }))
+vi.mock("@/hooks/useSupervisionRows", () => ({ useSupervisionRow: () => ({ evidence }) }))
 const sessionWindow = vi.hoisted(() => ({
   available: false,
   open: vi.fn<(target: { sessionId: string; directory: string | null }, failureMessage: string) => Promise<boolean>>(async () => true),
@@ -46,6 +51,7 @@ describe("inspector labeled navigation", () => {
       mainTabGuard: null,
     })
     useSupervisionStore.setState({ inspectorLabels: false, inspectorCollapsed: false })
+    evidence.files = 120
     sessionWindow.available = false
     sessionWindow.open.mockClear()
     container = document.createElement("div")
@@ -73,6 +79,23 @@ describe("inspector labeled navigation", () => {
     expect(useUIStore.getState().splitPaneRightTab).toBe("files")
     act(() => action("splitPane.tab.terminal").click())
     expect(useUIStore.getState().isBottomTerminalOpen).toBe(false)
+  })
+  test("describes the exact number of changed files to assistive technology", () => {
+    const description = () => {
+      const id = action("supervision.inspector.changes").getAttribute("aria-describedby")
+      return id === null ? null : document.getElementById(id)?.textContent
+    }
+    const show = (files: number) => {
+      evidence.files = files
+      act(() => useSupervisionStore.setState({ inspectorLabels: !useSupervisionStore.getState().inspectorLabels }))
+    }
+    // The badge itself stops at "99+".
+    expect(description()).toBe("diffView.summary.changedFilesPlural:120")
+    expect(action("splitPane.tab.files").getAttribute("aria-describedby")).toBeNull()
+    show(1)
+    expect(description()).toBe("diffView.summary.changedFilesSingle:1")
+    show(0)
+    expect(description()).toBeNull()
   })
   test("offers the wiki beside the conversation", () => {
     act(() => action("splitPane.tab.wiki").click())

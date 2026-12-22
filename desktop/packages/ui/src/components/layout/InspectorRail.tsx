@@ -56,6 +56,7 @@ const TERMINAL_ENTRY: RailEntry = {
 export const InspectorRail: React.FC = () => {
   const { t } = useI18n()
   const toggleRef = React.useRef<HTMLButtonElement>(null)
+  const badgeDescriptionId = React.useId()
   const expanded = useSupervisionStore((s) => s.inspectorLabels)
   const setExpanded = useSupervisionStore((s) => s.setInspectorLabels)
   const collapsed = useSupervisionStore((s) => s.inspectorCollapsed)
@@ -111,6 +112,12 @@ export const InspectorRail: React.FC = () => {
       ? formatShortcutForDisplay(getEffectiveShortcutCombo(entry.shortcutId, shortcutOverrides))
       : null
     const badge = entry.view === "diff" && changedFiles > 0 ? changedFiles : null
+    const badgeDescription =
+      badge === null
+        ? null
+        : badge === 1
+          ? t("diffView.summary.changedFilesSingle", { count: badge })
+          : t("diffView.summary.changedFilesPlural", { count: badge })
     return (
       <Tooltip key={entry.view}>
         <TooltipTrigger asChild>
@@ -118,6 +125,7 @@ export const InspectorRail: React.FC = () => {
             type="button"
             onClick={() => handleClick(entry.view)}
             aria-label={label}
+            aria-describedby={badgeDescription ? badgeDescriptionId : undefined}
             aria-pressed={active}
             className={cn(
               "relative inline-flex min-h-8 w-full items-center gap-2 rounded-md px-2 py-1 transition-colors",
@@ -131,7 +139,10 @@ export const InspectorRail: React.FC = () => {
             <span className="relative inline-flex h-4 w-4 shrink-0">
               <Icon name={entry.icon} className="h-4 w-4" aria-hidden="true" />
               {badge !== null ? (
-                <span className="absolute -right-2 -top-2 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 typography-micro font-medium leading-none text-primary-foreground">
+                <span
+                  aria-hidden="true"
+                  className="absolute -right-2 -top-2 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 typography-micro font-medium leading-none text-primary-foreground"
+                >
                   {badge > 99 ? "99+" : badge}
                 </span>
               ) : null}
@@ -139,10 +150,16 @@ export const InspectorRail: React.FC = () => {
             {expanded ? (
               <span className="min-w-0 text-left typography-meta [overflow-wrap:anywhere]">{label}</span>
             ) : null}
+            {badgeDescription ? (
+              <span id={badgeDescriptionId} hidden>
+                {badgeDescription}
+              </span>
+            ) : null}
           </button>
         </TooltipTrigger>
         <TooltipContent side="left">
           <span>{label}</span>
+          {badgeDescription ? <span className="ml-2 text-muted-foreground">{badgeDescription}</span> : null}
           {shortcut ? <span className="ml-2 text-muted-foreground">{shortcut}</span> : null}
         </TooltipContent>
       </Tooltip>
