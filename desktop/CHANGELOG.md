@@ -4,8 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [7.30.34] - 2026-12-26
+
 ### Added
 
+- Pair a phone with one session through an operator-configured relay. Desktop approval is required for access and each request.
 - Read the AX Wiki beside the conversation. The Wiki tab now lists and searches the pages, shows each page with links to the others, and marks it Current, Stale or Unknown from what the runtime could check. Sources open in Files with changed ones first, and "Ask about this page" writes a draft into the composer without sending it. After a refresh, the tab reports how many pages were added, updated or removed. The official viewer stays available as "Open map".
 - Keep the sessions you open, from any project, as tabs above the conversation. Tabs keep their order, show each session's status mark, and return after a restart. Closing one leaves the session untouched. Cmd/Ctrl+1 to 9, listed in the shortcuts before but without effect, now open them.
 
@@ -19,6 +22,9 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- Keep the phone connection alive while session updates arrive continuously.
+- Preserve session and worktree destinations across project switches and restore busy sessions after a failed archive.
+- Keep newer settings when an earlier save finishes.
 - Do not report the sandbox as off before its state has been read.
 - Say "1 file" instead of "1 files" in Changes and in the next-steps notice.
 - Tell screen readers how many files changed on the Changes tool, and show the exact number in its tooltip.
