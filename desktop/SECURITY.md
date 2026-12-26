@@ -30,10 +30,11 @@ AX Code Desktop handles sensitive context including:
 Security reports related to any of these areas are especially appreciated.
 
 The UI, server, native bridges and runtime listen on loopback. SSH instance access, remote host switching,
-LAN binding, reverse proxies to Desktop and public tunnels are disabled at runtime.
+LAN binding and public tunnels to Desktop APIs are disabled at runtime.
 
-[Remote Control](../docs/remote-control.md) is disabled by default. When configured, pairing opens a scoped
-outbound connection to the specified relay. The relay serves executable browser assets and must be trusted.
+[Share session](../docs/remote-control.md) starts a temporary Cloudflare Quick Tunnel to a separate phone-only
+listener after a local gesture. Cloudflare delivers executable browser assets and must be trusted.
+The phone receives conversation text only after local confirmation. Every proposed action needs another decision.
 Report any cross-session disclosure, consent bypass, stale approval or failure to revoke through the private
 reporting process above. Remove invitations, codes and session text from reports.
 

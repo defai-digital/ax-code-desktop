@@ -1,6 +1,6 @@
 // Adapted from AkiTTY packages/akitty-web/remote/secure-channel.ts (MIT, see NOTICE).
 // Both endpoints share the same implementation. Each connection gets two fresh nonces,
-// separate directional keys and ordered counters. The relay receives only the routing ID.
+// separate directional keys and ordered counters. The tunnel URL carries the routing ID in its WebSocket path.
 const utf8 = new TextEncoder()
 export const randomSecret = () =>
   btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))

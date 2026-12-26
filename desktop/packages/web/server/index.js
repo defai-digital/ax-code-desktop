@@ -8,6 +8,7 @@ import { fileURLToPath } from "url"
 import os from "os"
 import crypto from "crypto"
 import { getDesktopDataDir } from "../../../shared/desktop-data-dir.mjs"
+import { openQuickTunnel } from "./lib/remote-control/quick-tunnel.js"
 import { registerRemoteControl } from "./lib/remote-control/routes.js"
 import { createUiAuth } from "./lib/ui-auth/ui-auth.js"
 import { createRequestSecurityRuntime } from "./lib/security/request-security.js"
@@ -1420,7 +1421,12 @@ async function main(options = {}) {
     setAutoAcceptSession,
   })
   uiAuthController = bootstrapResult.uiAuthController
-  registerRemoteControl(app, process.env.AX_CODE_DESKTOP_REMOTE_RELAY)
+  if (process.env.AX_CODE_DESKTOP_RUNTIME === "desktop") {
+    const stopSharing = registerRemoteControl(app, (port, signal, end, assigned) =>
+      openQuickTunnel(AX_CODE_DESKTOP_DATA_DIR, port, signal, end, assigned),
+    )
+    server.once("close", stopSharing)
+  }
 
   await featureRoutesRuntime.registerRoutes(app, {
     globalEventHub: globalMessageStreamHub,

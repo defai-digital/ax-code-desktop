@@ -1,10 +1,9 @@
 import { once } from "node:events"
-import { createServer } from "node:http"
+import { createServer, request } from "node:http"
 import express from "express"
 import { describe, expect, it, afterEach } from "vitest"
 import { WebSocket } from "ws"
-import { createRelay } from "./relay.js"
-import { createGrant, relayOrigin } from "./grant.js"
+import { createGrant } from "./grant.js"
 import { createChannel, randomSecret } from "./phone/channel.js"
 import { registerRemoteControl } from "./routes.js"
 import { createApiRequestSecurityMiddleware } from "../ax-code/core-routes.js"
@@ -25,7 +24,10 @@ async function listen(server) {
 async function phone(origin, room, secret, resume = false) {
   const frames = []
   const wire = []
-  const peer = new WebSocket(origin.replace("http", "ws") + "/phone/" + room, { origin: "https://phone.test" })
+  const peer = new WebSocket(origin.replace("http", "ws") + "/phone/" + room, {
+    origin: "https://phone.test",
+    headers: { Host: "phone.test" },
+  })
   cleanup.push(() => peer.terminate())
   peer.binaryType = "arraybuffer"
   const channel = createChannel(secret, false, {
@@ -45,9 +47,14 @@ async function phone(origin, room, secret, resume = false) {
 
 async function setup() {
   let time = 1_000_000
-  const relay = createRelay("https://phone.test")
-  const origin = await listen(relay)
-  const host = createGrant(origin, () => time)
+  let origin
+  const host = createGrant(
+    async (port) => {
+      origin = "http://127.0.0.1:" + port
+      return "https://phone.test"
+    },
+    () => time,
+  )
   cleanup.push(host.end)
   const poll = (body = {}) => host.exchange(body)
   await expect.poll(() => poll().state).toBe("waiting")
@@ -64,20 +71,14 @@ async function setup() {
 }
 
 describe("outbound remote control", () => {
-  it("keeps the desktop opt-in, local and behind the API guard", async () => {
-    for (const origin of [
-      "https://x/redirect",
-      "http://example.org",
-      "https://user@x",
-      "file:///etc",
-      "https://x?token=a",
-    ]) {
-      expect(relayOrigin(origin)).toBeNull()
-    }
-    expect(relayOrigin("https://relay.example/")).toBe("https://relay.example")
+  it("keeps the desktop behind the API guard and starts only on request", async () => {
+    let starts = 0
     const app = express()
     app.use("/api", createApiRequestSecurityMiddleware())
-    registerRemoteControl(app, "")
+    registerRemoteControl(app, async () => {
+      starts++
+      return "https://phone.test"
+    })
     const url = (await listen(createServer(app))) + "/api/system/remote-control"
     const post = (action, origin) =>
       fetch(url, {
@@ -86,14 +87,19 @@ describe("outbound remote control", () => {
         body: JSON.stringify({ action }),
       })
     expect((await post("config", "https://remote.example")).status).toBe(403)
-    expect((await post("start", "http://localhost")).status).toBe(403)
+    expect((await post("start", "https://remote.example")).status).toBe(403)
+    expect(starts).toBe(0)
   })
 
   it("requires the owner token before any local decision, including revoke", async () => {
-    const relay = createRelay("https://phone.test")
-    const origin = await listen(relay)
+    let stopped = false
     const app = express()
-    registerRemoteControl(app, origin)
+    registerRemoteControl(app, async (_port, signal) => {
+      signal.addEventListener("abort", () => {
+        stopped = true
+      })
+      return "https://phone.test"
+    })
     const url = (await listen(createServer(app))) + "/api/system/remote-control"
     const post = (body) =>
       fetch(url, {
@@ -108,7 +114,103 @@ describe("outbound remote control", () => {
     expect((await post({ owner: "bad", action: "consume" })).status).toBe(403)
     expect((await post({ owner: "bad", action: "stop" })).status).toBe(403)
     expect((await (await post({ owner, action: "stop" })).json()).state).toBe("ended")
+    expect(stopped).toBe(true)
     expect((await post({ owner, action: "poll" })).status).toBe(403)
+  })
+
+  it("only exposes phone assets on the assigned host and rejects other origins", async () => {
+    const { origin, room, poll } = await setup()
+    const headers = { Host: "phone.test" }
+    const get = (path, host = headers) =>
+      new Promise((resolve, reject) => {
+        const req = request(origin + path, { headers: host }, (res) => {
+          res.resume()
+          resolve(res.statusCode)
+        })
+        req.on("error", reject)
+        req.end()
+      })
+    expect(poll().link.startsWith("https://phone.test/#")).toBe(true)
+    expect(await get("/", {})).toBe(404)
+    expect(await get("/")).toBe(200)
+    expect(await get("/phone.js")).toBe(200)
+    expect(await get("/api/session")).toBe(404)
+    for (const [path, source] of [
+      ["/host/" + room, "https://phone.test"],
+      ["/phone/" + room, "https://other.test"],
+    ]) {
+      const peer = new WebSocket(origin.replace("http", "ws") + path, { origin: source, headers })
+      await once(peer, "error")
+    }
+    expect(poll().state).toBe("waiting")
+  })
+
+  it("starts the five-minute invitation only after setup and public readiness", async () => {
+    let time = 0
+    const setup = Promise.withResolvers()
+    const ready = Promise.withResolvers()
+    const grant = createGrant(
+      async (_port, _signal, _end, assigned) => {
+        await setup.promise
+        assigned("https://phone.test")
+        return ready.promise
+      },
+      () => time,
+    )
+    cleanup.push(grant.end)
+    for (let i = 0; i < 15; i++) {
+      time += 10_000
+      expect(grant.exchange({}).state).toBe("connecting")
+    }
+    setup.resolve()
+    await expect.poll(() => grant.exchange({}).state).toBe("publishing")
+    for (let i = 0; i < 40; i++) {
+      time += 10_000
+      expect(grant.exchange({}).link).toBeUndefined()
+    }
+    ready.resolve("https://phone.test")
+    await expect.poll(() => grant.exchange({}).state).toBe("waiting")
+    expect(grant.exchange({}).expires).toBe(time + 300_000)
+    for (let i = 0; i < 30; i++) {
+      time += 10_000
+      grant.exchange({})
+    }
+    expect(grant.exchange({}).state).toBe("ended")
+  })
+
+  it("releases an unresponsive phone socket for authenticated resume", async () => {
+    const { origin, room, secret, poll, advance } = await setup()
+    const device = await phone(origin, room, secret)
+    await expect.poll(() => device.frames[0]?.type).toBe("compare")
+    poll({ action: "allow", code: device.frames[0].code })
+    await expect.poll(() => device.frames.at(-1)?.type).toBe("grant")
+    advance(11000)
+    poll()
+    advance(11000)
+    await expect.poll(() => poll().state, { timeout: 2500 }).toBe("away")
+    await phone(origin, room, device.frames.at(-1).resume, true)
+    await expect.poll(() => poll().state).toBe("live")
+  })
+
+  it("closes failed starts and cannot resurrect a cancelled invitation", async () => {
+    const failed = createGrant(async () => {
+      throw new Error("offline")
+    })
+    cleanup.push(failed.end)
+    await expect.poll(() => failed.exchange({}).state).toBe("ended")
+    let assigned
+    const setup = Promise.withResolvers()
+    const pending = createGrant((_port, _signal, _end, publish) => {
+      assigned = publish
+      return setup.promise
+    })
+    cleanup.push(pending.end)
+    await expect.poll(() => Boolean(assigned)).toBe(true)
+    pending.end()
+    assigned("https://phone.test")
+    setup.resolve("https://phone.test")
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(pending.exchange({})).toEqual({ state: "ended" })
   })
 
   it("requires a matching local decision before projection and resumes only the approved phone", async () => {
@@ -156,7 +258,7 @@ describe("outbound remote control", () => {
     poll({ action: "stop" })
     await closed
     expect(poll().state).toBe("ended")
-    expect((await fetch(origin + "/api/session")).status).toBe(404)
+    await expect(fetch(origin + "/api/session")).rejects.toThrow()
   })
 
   it("checks phone liveness even while every desktop poll changes the view", async () => {

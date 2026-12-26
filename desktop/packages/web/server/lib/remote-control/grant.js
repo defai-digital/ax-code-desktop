@@ -1,40 +1,27 @@
 import { randomInt } from "node:crypto"
 import { WebSocket } from "ws"
+import { createPhoneServer } from "./phone-server.js"
 import { createChannel, randomSecret } from "./phone/channel.js"
 
 const INVITE = 300_000
 const HOUR = 3_600_000
 const HEARTBEAT = 20_000
 
-export function relayOrigin(value) {
-  if (!value) return null
-  try {
-    const url = new URL(value)
-    if (value !== url.origin && value !== url.origin + "/") return null
-    if (url.protocol === "https:" || (url.protocol === "http:" && url.hostname === "127.0.0.1")) return url.origin
-  } catch {
-    return null
-  }
-  return null
-}
-
-// The relay cannot choose the directory, session, operation ID or an SDK method.
+// The phone cannot choose the directory, session, operation ID or an SDK method.
 // Only the local owner can consume a proposal, once, on a fresh screen.
-export function createGrant(origin, now = Date.now) {
+export function createGrant(openTunnel, now = Date.now) {
   const room = randomSecret()
   const owner = randomSecret()
-  const ws = new WebSocket(origin.replace(/^http/, "ws") + "/host/" + room, {
-    maxPayload: 16384,
-    handshakeTimeout: 8000,
-    perMessageDeflate: false,
-  })
-  ws.binaryType = "arraybuffer"
+  const controller = new AbortController()
+  const server = createPhoneServer(room, () => origin, join)
+  let origin
+  let ws
   let invite = randomSecret()
   let resume
   let channel
   let code
   let state = "connecting"
-  let expires = now() + INVITE
+  let expires = now() + 10 * 60_000
   let heartbeat = now()
   let pending
   let receipt
@@ -49,7 +36,10 @@ export function createGrant(origin, now = Date.now) {
     state = "ended"
     clearInterval(timer)
     channel?.close()
-    ws.terminate()
+    ws?.close(4001, "Grant ended")
+    controller.abort()
+    server.close()
+    server.closeAllConnections()
     invite = resume = pending = code = receipt = snapshot = lastSent = undefined
   }
 
@@ -117,8 +107,20 @@ export function createGrant(origin, now = Date.now) {
     pending = undefined
   }
 
-  function join() {
-    if (state !== "waiting" && state !== "away") return
+  function join(peer) {
+    if (!alive() || (state !== "waiting" && state !== "away")) return peer.terminate()
+    ws = peer
+    ws.binaryType = "arraybuffer"
+    ws.on("message", (data, binary) => {
+      if (alive()) channel.receive(binary ? data : data.toString())
+    })
+    ws.once("close", () => {
+      if (!resume || !alive()) return end()
+      channel?.close()
+      channel = lastSent = snapshot = ws = undefined
+      expireProposal()
+      state = "away"
+    })
     state = resume ? "resuming" : "pairing"
     lastPhone = now()
     channel = createChannel(resume ?? invite, true, {
@@ -134,28 +136,28 @@ export function createGrant(origin, now = Date.now) {
     })
   }
 
-  ws.on("open", () => {
-    if (alive()) state = "waiting"
-  })
-  ws.on("error", end)
-  ws.on("close", end)
-  ws.on("message", (data, binary) => {
-    if (!alive()) return
-    if (!binary && data.toString() === "join") return join()
-    if (!binary && data.toString() === "leave") {
-      if (!resume) return end()
-      channel?.close()
-      channel = lastSent = snapshot = undefined
-      expireProposal()
-      state = "away"
-      return
+  server.on("error", end)
+  server.listen(0, "127.0.0.1", async () => {
+    if (!alive()) return server.close()
+    try {
+      origin = await openTunnel(server.address().port, controller.signal, end, (hostname) => {
+        if (!alive()) return
+        origin = hostname
+        state = "publishing"
+        expires = now() + 30 * 60_000
+      })
+      if (!alive()) return
+      expires = now() + INVITE
+      state = "waiting"
+    } catch {
+      end()
     }
-    if (!channel) return end()
-    channel.receive(binary ? data : data.toString())
   })
   const timer = setInterval(() => {
     if (!alive() || !channel) return
-    if (now() - lastPhone > 45000) end()
+    // A network handoff may leave the old socket half-open. Release the slot for authenticated resume.
+    if (state === "live" && now() - lastPhone > 20_000) ws?.terminate()
+    else if (now() - lastPhone > 45000) end()
     else if (state === "confirm" && now() - lastPhone > 5000) channel.send({ type: "ping" })
   }, 1000)
   timer.unref()
@@ -207,7 +209,7 @@ export function createGrant(origin, now = Date.now) {
     }
     return {
       state,
-      expires,
+      expires: state === "connecting" || state === "publishing" ? undefined : expires,
       code,
       pending: state === "live" && !pending?.claimed ? pending : undefined,
       link: state === "waiting" ? origin + "/#" + room + "." + invite : undefined,

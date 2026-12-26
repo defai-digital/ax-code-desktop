@@ -76,6 +76,11 @@ await build({
   },
 })
 
+// The dedicated phone listener reads these fixed assets relative to the bundled server.
+await fs.cp(path.join(root, "packages/web/server/lib/remote-control/phone"), path.join(outDir, "phone"), {
+  recursive: true,
+})
+
 // Copy tray icons into dist/resources so unpackaged/dev runs that resolve
 // __dirname/resources still find them (packaged builds use extraResources).
 const traySrc = path.join(__dirname, "../resources/icons")

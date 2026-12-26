@@ -1,6 +1,7 @@
 import React from "react"
 import type { Session } from "@defai-digital/ax-code-sdk/v2"
 import { ProjectIdentityText } from "@/components/projects/ProjectIdentityText"
+import { requestSessionShare } from "@/components/remote/shareRequest"
 import { StatusMark } from "@/components/supervision/StatusMark"
 import { SUPERVISION_PRESENTATION } from "@/lib/supervision/presentation"
 import {
@@ -333,7 +334,7 @@ function SessionNodeItemComponent(props: Props): React.ReactNode {
 
   const displayMode = useSessionDisplayStore((state) => state.displayMode)
   const isMinimalMode = displayMode === "minimal"
-  const canOpenMiniChat = React.useMemo(() => canUseLocalElectronDesktopIPC(), [])
+  const localDesktop = React.useMemo(() => canUseLocalElectronDesktopIPC(), [])
   const revealOnHoverClass =
     "group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto"
   const hideOnHoverClass = "group-hover:opacity-0 group-focus-within:opacity-0"
@@ -898,6 +899,18 @@ function SessionNodeItemComponent(props: Props): React.ReactNode {
         <Icon name="pencil-ai" className="mr-1 h-4 w-4" />
         {t("sessions.sidebar.session.menu.rename")}
       </DropdownMenuItem>
+      {localDesktop && !archivedBucket && sessionDirectory && !isMissingDirectory && (
+        <DropdownMenuItem
+          onClick={() => {
+            handleSessionSelect(session.id, sessionDirectory, false, projectId)
+            requestSessionShare(session.id, sessionDirectory)
+          }}
+          className="[&>svg]:mr-1"
+        >
+          <Icon name="share-2" className="mr-1 h-4 w-4" />
+          {t("remote.name")}
+        </DropdownMenuItem>
+      )}
       <DropdownMenuItem onClick={() => togglePinnedSession(session.id)} className="[&>svg]:mr-1">
         {isPinnedSession ? (
           <Icon name="unpin" className="mr-1 h-4 w-4" />
@@ -1002,7 +1015,7 @@ function SessionNodeItemComponent(props: Props): React.ReactNode {
             {t("sessions.sidebar.session.menu.more")}
           </DropdownMenuSubTrigger>
           <DropdownMenuSubContent data-session-menu-group="more" className="min-w-[200px]">
-            {moreMenuActions.has("share") && !resolvedSession.share ? (
+            {!localDesktop && moreMenuActions.has("share") && !resolvedSession.share ? (
               <DropdownMenuItem onClick={() => handleShareSession(resolvedSession)} className="[&>svg]:mr-1">
                 <Icon name="share-2" className="mr-1 h-4 w-4" />
                 {t("sessions.sidebar.session.menu.share")}
@@ -1071,7 +1084,7 @@ function SessionNodeItemComponent(props: Props): React.ReactNode {
                 </span>
               </DropdownMenuItem>
             ) : null}
-            {moreMenuActions.has("open-mini-chat") && canOpenMiniChat ? (
+            {moreMenuActions.has("open-mini-chat") && localDesktop ? (
               <DropdownMenuItem
                 disabled={!sessionDirectory}
                 onClick={handleOpenMiniChatWindow}

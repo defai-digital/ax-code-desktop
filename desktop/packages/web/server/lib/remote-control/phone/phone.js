@@ -16,6 +16,7 @@ let uncertain = false
 let lastSeen = Date.now()
 let connectedAt = 0
 let retry
+let disconnectedAt
 
 function clearView() {
   get("messages").replaceChildren()
@@ -64,6 +65,7 @@ function render(data) {
     uncertain = true
     outstanding = 0
   }
+  disconnectedAt = undefined
   socket.rejoining = false
   view = data
   get("status").textContent = snapshot.status + " · Ends " + new Date(data.expires).toLocaleTimeString()
@@ -136,9 +138,10 @@ function connect() {
     // The one-use invitation is spent before approval. Only the approved tab
     // has a resume credential, including when the browser suspended its timers.
     if (!active || event.code === 4001 || !expires || Date.now() >= expires) return end()
-    if (view && Date.now() - lastSeen > 45000) clearView()
+    disconnectedAt ??= Date.now()
+    clearView()
     input.disabled = get("send").disabled = true
-    get("status").textContent = "Reconnecting · Showing last update"
+    get("status").textContent = "Reconnecting…"
     retry = setTimeout(connect, 2000)
   }
 }
@@ -161,6 +164,7 @@ get("leave").onclick = () => {
 setInterval(() => {
   if (!active) return
   if (expires && Date.now() >= expires) return end()
+  if (disconnectedAt && Date.now() - disconnectedAt > 45000) return end()
   if (view && Date.now() - lastSeen > 45000) clearView()
   if (socket.readyState <= WebSocket.OPEN && Date.now() - Math.max(lastSeen, connectedAt) > 15000) socket.close()
 }, 3000)

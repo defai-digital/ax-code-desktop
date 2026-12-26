@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- Choose **Share session** from the title bar or sidebar to pair a phone through a temporary Cloudflare Tunnel.
+  Desktop prepares the connection automatically and shows a QR code once the phone page is reachable.
+  This replaces manual relay configuration. Compare six digits before allowing access and review each phone request.
+
 ## [7.30.34] - 2026-12-26
 
 ### Added

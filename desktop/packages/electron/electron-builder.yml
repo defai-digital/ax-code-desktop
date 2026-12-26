@@ -39,6 +39,7 @@ files:
   # start in a production build.
   - dist/server-process.js
   - dist/server.js
+  - dist/phone/**
   - dist/desktop-cli.mjs
   # Trusted copy of the staged sidecar manifest. Electron main verifies the
   # external runtime against this ASAR-protected copy before spawning it.

@@ -2,15 +2,17 @@ import { settingsDict } from "./en.settings"
 import nativeDict from "../../../../../../shared/native.en.json"
 
 export const dict = {
-  "remote.name": "Remote control",
-  "remote.start": "Create QR code",
+  "remote.name": "Share session",
+  "remote.start": "Preparing Cloudflare Tunnel. The first share downloads cloudflared.",
+  "remote.publishing": "Waiting for Cloudflare to publish the address. You can close this dialog.",
   "remote.scope": "Share recent conversation text for one hour. Confirm each phone request here. Normal tool rules apply. Switching sessions ends access.",
   "remote.scan": "Scan within five minutes using a trusted phone.",
   "remote.verify": "Allow only if the phone shows this code.",
   "remote.live": "Phone connected",
   "remote.away": "Phone disconnected",
   "remote.stop": "End access",
-  "remote.fail": "Connection ended. Check your relay.",
+  "remote.busy": "Another window is sharing. End access there and retry.",
+  "remote.fail": "Sharing ended. Check your connection and try again.",
   "remote.review": "Review phone request",
   "remote.answer": "Answer",
   "sessions.scheduledTasks.editor.confirmation.host": "Tasks run on this computer. Keep it awake with AX Code running at the scheduled time.",

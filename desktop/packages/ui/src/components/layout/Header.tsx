@@ -1772,7 +1772,7 @@ export const Header: React.FC = () => {
         ) : null}
       </div>
 
-      {currentSessionLive && !isNewSessionDraftOpen && openDirectory ? (
+      {isDesktopApp && currentSessionLive && !isNewSessionDraftOpen && openDirectory ? (
         <RemoteControl sessionId={currentSessionLive.id} title={currentSessionLive.title} directory={openDirectory} />
       ) : null}
 

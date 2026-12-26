@@ -1,22 +1,21 @@
 import express from "express"
-import { createGrant, relayOrigin } from "./grant.js"
+import { createGrant } from "./grant.js"
 
-export function registerRemoteControl(app, value) {
-  const origin = relayOrigin(value)
+export function registerRemoteControl(app, openTunnel) {
   let active
   app.post("/api/system/remote-control", express.json({ limit: "128kb" }), (req, res) => {
     res.set("Cache-Control", "no-store")
-    if (req.body?.action === "config") return res.json({ origin })
-    if (!origin || !req.is("application/json")) return res.sendStatus(403)
+    if (!req.is("application/json")) return res.status(415).json({ error: "Expected JSON" })
     const body = req.body
     if (body?.action === "start") {
-      if (active?.alive()) return res.sendStatus(409)
-      active = createGrant(origin)
+      if (active?.alive()) return res.status(409).json({ error: "Already sharing" })
+      active = createGrant(openTunnel)
       return res.json({ owner: active.owner, state: "connecting" })
     }
-    if (!active || body?.owner !== active.owner) return res.sendStatus(403)
+    if (!active || body?.owner !== active.owner) return res.status(403).json({ error: "Forbidden" })
     const response = active.exchange(body)
     if (response.state === "ended") active = undefined
     return res.json(response)
   })
+  return () => active?.end()
 }
