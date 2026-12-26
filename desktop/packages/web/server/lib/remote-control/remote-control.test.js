@@ -159,6 +159,20 @@ describe("outbound remote control", () => {
     expect((await fetch(origin + "/api/session")).status).toBe(404)
   })
 
+  it("checks phone liveness even while every desktop poll changes the view", async () => {
+    const { origin, room, secret, poll, advance } = await setup()
+    const device = await phone(origin, room, secret)
+    await expect.poll(() => device.frames[0]?.type).toBe("compare")
+    const snapshot = { revision: "start", canSend: false, messages: [] }
+    poll({ action: "allow", code: device.frames[0].code, snapshot })
+    for (let i = 0; i < 9; i++) {
+      advance(6000)
+      poll({ snapshot: { ...snapshot, revision: String(i) } })
+    }
+    await expect.poll(() => device.frames.some((frame) => frame.snapshot?.revision === "8")).toBe(true)
+    expect(device.frames.some((frame) => frame.type === "ping")).toBe(true)
+  })
+
   it("expires a stale proposal, cancels offline review and holds uncertain sends", async () => {
     const { origin, room, secret, poll, advance } = await setup()
     const device = await phone(origin, room, secret)
@@ -194,8 +208,9 @@ describe("outbound remote control", () => {
       advance(10000)
       poll({ snapshot })
     }
-    await expect.poll(() => other.frames.at(-1).receipt?.status).toBe("unknown")
-    await expect.poll(() => other.frames.at(-1).snapshot.canSend).toBe(false)
+    await expect
+      .poll(() => other.frames.find((frame) => frame.receipt?.status === "unknown")?.snapshot.canSend)
+      .toBe(false)
     advance(3600000)
     expect(poll().state).toBe("ended")
   })

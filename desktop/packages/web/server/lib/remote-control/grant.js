@@ -64,9 +64,10 @@ export function createGrant(origin, now = Date.now) {
     if (lastSent !== next) {
       channel.send({ type: "view", snapshot, expires, pending: pending?.id, receipt })
       lastSent = next
-    } else {
-      channel.send({ type: "ping" })
+      // Streaming updates can replace every idle ping, but only phone replies prove liveness.
+      if (now() - lastPhone < 5000) return
     }
+    channel.send({ type: "ping" })
   }
 
   function receive(data) {
