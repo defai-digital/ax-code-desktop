@@ -84,7 +84,7 @@ The following wiki-specific findings are durable until their owners close them:
 - The recorded audit found a healthy wiki with `freshness: stale` and a manifest well behind `HEAD`; exact page and
   commit numbers, plus the per-page result, live in the report rather than here.
 - `wiki viz --export` failed with `Invalid graph text` on this repository at runtime 7.30.1 and 7.27.0. It succeeds at
-  the pinned runtime 7.31.10. See [Resolved failure: viewer export](#resolved-failure-viewer-export).
+  runtime 7.31.10. See [Resolved failure: viewer export](#resolved-failure-viewer-export).
 - Generated pages can carry superseded pins and false workflow claims inherited from stale source files; regenerate
   them and correct stale tracked sources, never patch generated output by hand.
 - The `<repo_wiki>` block is runtime-versioned. Treat any status it reports as navigation only and re-check it.
