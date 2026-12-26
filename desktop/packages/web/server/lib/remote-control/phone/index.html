@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>AX Code · Remote Control</title>
+    <link rel="stylesheet" href="/phone.css" />
+    <script type="module" src="/phone.js"></script>
+  </head>
+  <body>
+    <header><strong>AX Code</strong><button id="leave" hidden>Disconnect</button></header>
+    <main>
+      <p id="status" role="status">Connecting…</p>
+      <h1 id="title">Remote Control</h1>
+      <p id="scope"></p>
+      <section id="messages"></section>
+    </main>
+    <form hidden>
+      <label for="text" id="question">Follow up</label>
+      <textarea id="text" rows="2" maxlength="2000" required></textarea>
+      <div id="footer"><small id="result" role="status"></small><button id="send">Request</button></div>
+    </form>
+  </body>
+</html>

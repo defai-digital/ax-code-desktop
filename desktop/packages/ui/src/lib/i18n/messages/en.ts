@@ -2,6 +2,17 @@ import { settingsDict } from "./en.settings"
 import nativeDict from "../../../../../../shared/native.en.json"
 
 export const dict = {
+  "remote.name": "Remote control",
+  "remote.start": "Create QR code",
+  "remote.scope": "Share recent conversation text for one hour. Confirm each phone request here. Normal tool rules apply. Switching sessions ends access.",
+  "remote.scan": "Scan within five minutes using a trusted phone.",
+  "remote.verify": "Allow only if the phone shows this code.",
+  "remote.live": "Phone connected",
+  "remote.away": "Phone disconnected",
+  "remote.stop": "End access",
+  "remote.fail": "Connection ended. Check your relay.",
+  "remote.review": "Review phone request",
+  "remote.answer": "Answer",
   "sessions.scheduledTasks.editor.confirmation.host": "Tasks run on this computer. Keep it awake with AX Code running at the scheduled time.",
   "sessions.scheduledTasks.editor.confirmation.skip": "Missed runs are skipped.",
   "sessions.scheduledTasks.editor.confirmation.catchUp": "Missed runs are combined into one catch-up run.",

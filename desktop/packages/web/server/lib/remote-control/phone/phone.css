@@ -1,0 +1,86 @@
+/* Standalone companion, using system controls and the device color scheme. */
+:root {
+  color-scheme: light dark;
+  font:
+    16px/1.5 system-ui,
+    sans-serif;
+}
+body {
+  max-width: 44rem;
+  margin: auto;
+  overflow-wrap: anywhere;
+}
+header,
+#footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+header,
+form {
+  position: sticky;
+  background: Canvas;
+  padding: 1rem;
+  border-color: GrayText;
+}
+header {
+  top: 0;
+  border-bottom: 1px solid;
+}
+main {
+  padding: 0 1rem;
+}
+h1 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+#status,
+#scope,
+small {
+  color: GrayText;
+}
+#status {
+  font-variant-numeric: tabular-nums;
+}
+article {
+  white-space: pre-wrap;
+  margin: 1rem 0;
+  padding: 0.75rem 0;
+}
+article[data-role="user"] {
+  background: color-mix(in srgb, CanvasText 8%, Canvas);
+  border-radius: 1rem;
+  padding: 0.8rem 1rem;
+}
+form {
+  bottom: 0;
+  border-top: 1px solid;
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+}
+textarea,
+button {
+  font: inherit;
+  border-radius: 0.6rem;
+  padding: 0.6rem;
+  border: 1px solid GrayText;
+}
+textarea {
+  resize: vertical;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0.5rem 0;
+}
+button {
+  min-height: 44px;
+  padding-inline: 1rem;
+}
+button:enabled {
+  background: CanvasText;
+  color: Canvas;
+}
+label {
+  display: block;
+  white-space: pre-wrap;
+  font-weight: 600;
+}

@@ -185,8 +185,9 @@ Alpine and other musl-based distributions are not supported.
 
 ## Security
 
-AX Code Desktop is **local-only**. The UI, managed server and native bridges listen on loopback. SSH instance
-switching, LAN binding, reverse-proxy deployment and public tunnels are disabled at runtime.
+The UI, managed server, coding runtime and native bridges keep their loopback boundary. Remote host switching,
+LAN binding, reverse proxies to Desktop and public tunnels remain disabled. [Remote Control](docs/remote-control.md)
+is an opt-in companion for one selected session through a dedicated outbound relay. It is disabled by default.
 
 ### Verify a download
 

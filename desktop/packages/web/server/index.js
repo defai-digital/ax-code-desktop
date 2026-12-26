@@ -8,6 +8,7 @@ import { fileURLToPath } from "url"
 import os from "os"
 import crypto from "crypto"
 import { getDesktopDataDir } from "../../../shared/desktop-data-dir.mjs"
+import { registerRemoteControl } from "./lib/remote-control/routes.js"
 import { createUiAuth } from "./lib/ui-auth/ui-auth.js"
 import { createRequestSecurityRuntime } from "./lib/security/request-security.js"
 import { assertNoActiveLegacyPublicTunnels } from "./lib/security/legacy-tunnel.js"
@@ -1419,6 +1420,7 @@ async function main(options = {}) {
     setAutoAcceptSession,
   })
   uiAuthController = bootstrapResult.uiAuthController
+  registerRemoteControl(app, process.env.AX_CODE_DESKTOP_REMOTE_RELAY)
 
   await featureRoutesRuntime.registerRoutes(app, {
     globalEventHub: globalMessageStreamHub,

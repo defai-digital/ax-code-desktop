@@ -1,6 +1,7 @@
 import React, { useEffect } from "react"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 
+import { RemoteControl } from "@/components/remote/RemoteControl"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -1770,6 +1771,10 @@ export const Header: React.FC = () => {
           <SessionVersionSeal sessionId={currentSessionId} directory={openDirectory} className="app-region-no-drag ml-1 min-w-0 max-w-[14rem] shrink" />
         ) : null}
       </div>
+
+      {currentSessionLive && !isNewSessionDraftOpen && openDirectory ? (
+        <RemoteControl sessionId={currentSessionLive.id} title={currentSessionLive.title} directory={openDirectory} />
+      ) : null}
 
       {projectActionsContext ? (
         <ProjectActionsButton

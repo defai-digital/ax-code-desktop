@@ -183,6 +183,7 @@ export const API_ENDPOINTS = {
     base: `${API_PATHS.base}/prompt-history`,
   },
   system: {
+    remoteControl: `${API_PATHS.base}/system/remote-control`,
     probeUrl: `${API_PATHS.base}/system/probe-url`,
     freePort: `${API_PATHS.base}/system/free-port`,
     info: `${API_PATHS.base}/system/info`,
