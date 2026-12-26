@@ -8,7 +8,7 @@ import {
   WIKI_MAINTENANCE_POLL_MS,
   type WikiRefreshOutcome,
 } from "@/lib/wiki/api"
-import { mergeWikiLoad, type WikiLoadState } from "@/lib/wiki/snapshot"
+import { isWikiMaintenanceActive, mergeWikiLoad, type WikiLoadState } from "@/lib/wiki/snapshot"
 
 interface DirectoryLoad {
   directory: string
@@ -19,6 +19,12 @@ interface DirectoryMaintenance {
   directory: string
   status: WikiMaintenanceStatus
 }
+
+interface DirectoryScope {
+  directory: string
+}
+
+type VisualizationReadResult = "published" | "failed" | "superseded"
 
 // A failed silent reload keeps the previous graph. Retrying its revision on the next samples
 // recovers from a transient error; the bound keeps a persistent one from refetching the
@@ -53,7 +59,10 @@ function settleRevisionReload(
 export function useWikiGraph(directory: string) {
   const [snapshot, setSnapshot] = React.useState<DirectoryLoad | null>(null)
   const [maintenanceState, setMaintenanceState] = React.useState<DirectoryMaintenance | null>(null)
-  const [refreshing, setRefreshing] = React.useState(false)
+  const [refreshing, setRefreshing] = React.useState<{ scope: DirectoryScope; id: number } | null>(null)
+  const refreshSequence = React.useRef(0)
+  const maintenancePublication = React.useRef(0)
+  const maintenanceStatus = React.useRef<DirectoryMaintenance | null>(null)
   // The maintenance revision whose pages are on screen. Status is published before the pages it announces are read,
   // so "ready" alone does not mean the new pages have arrived.
   const [settled, setSettled] = React.useState<{ directory: string; revision: number } | null>(null)
@@ -66,7 +75,7 @@ export function useWikiGraph(directory: string) {
   // Each async continuation carries the project it started for. The panel is keyed by
   // directory, but the hook is not: a late response for the previous project must not
   // move this project's revision or replace what it shows.
-  const scope = React.useMemo(() => ({ directory }), [directory])
+  const scope = React.useMemo<DirectoryScope>(() => ({ directory }), [directory])
   const activeScope = React.useRef(scope)
   activeScope.current = scope
 
@@ -94,13 +103,14 @@ export function useWikiGraph(directory: string) {
     [scope],
   )
 
-  // Resolves false when the read failed, so a caller can leave its revision unconsumed.
+  // A superseded read neither settles a revision nor consumes one of its failure retries.
   const readVisualization = React.useCallback(
-    async (silent: boolean): Promise<boolean> => {
+    async (silent: boolean): Promise<VisualizationReadResult> => {
       const generation = ++vizGeneration.current
       const next = await loadWikiVisualization(scope.directory)
       publishVisualization(generation, next, silent)
-      return next.status !== "error"
+      if (generation !== vizGeneration.current || activeScope.current !== scope) return "superseded"
+      return next.status === "error" ? "failed" : "published"
     },
     [scope, publishVisualization],
   )
@@ -138,17 +148,26 @@ export function useWikiGraph(directory: string) {
         // A refresh that started or published while this sample was in flight owns the
         // banner and the revision. A failed sample keeps the last known status.
         if (write === maintenanceWrite.current && result.status !== "failed") {
+          maintenancePublication.current += 1
+          maintenanceStatus.current = { directory: scope.directory, status: result.maintenance }
           setMaintenanceState({ directory: scope.directory, status: result.maintenance })
           // The opening read can finish before the first sample. Treat that sample as a
           // change from "unknown" so a revision that moved during the read is not missed.
           if (result.maintenance.revision !== revisionRef.current) {
             const revision = result.maintenance.revision
             revisionRef.current = revision
-            const loaded = await readVisualization(true)
+            const read = await readVisualization(true)
             // A previous project's read can settle after the next poll chain resets the refs.
-            if (!stopped && activeScope.current === scope && write === maintenanceWrite.current) {
-              settleRevisionReload(revisionRef, reloadFailures, revision, loaded)
-              if (loaded) setSettled({ directory: scope.directory, revision })
+            if (read !== "superseded" && !stopped && activeScope.current === scope) {
+              if (write === maintenanceWrite.current) {
+                const loaded = read === "published"
+                settleRevisionReload(revisionRef, reloadFailures, revision, loaded)
+                if (loaded) setSettled({ directory: scope.directory, revision })
+              } else if (revisionRef.current === revision) {
+                // A refresh interrupted this read and may preserve a later poll without reading again.
+                // Release the revision so that poll, or the next one, can settle or retry it.
+                revisionRef.current = null
+              }
             }
           }
         }
@@ -174,28 +193,57 @@ export function useWikiGraph(directory: string) {
   }, [scope, readVisualization])
 
   const requestRefresh = React.useCallback(async (): Promise<WikiRefreshOutcome> => {
-    setRefreshing(true)
+    const request = { scope, id: ++refreshSequence.current }
+    const maintenanceAtStart = maintenancePublication.current
+    setRefreshing(request)
     maintenanceWrite.current += 1
     try {
       const outcome = await requestWikiRefresh(scope.directory)
-      if (activeScope.current !== scope) return { status: "failed" }
+      if (activeScope.current !== scope || request.id !== refreshSequence.current) return { status: "failed" }
+      const pollPublished = maintenancePublication.current !== maintenanceAtStart
+      if (outcome.status === "failed" && pollPublished) return outcome
       if (outcome.status !== "failed") {
+        const current = maintenanceStatus.current
+        const revision = outcome.maintenance.revision
+        // Never roll back a newer revision. At the same revision, retain active work reported by a
+        // later poll, but let an accepted refresh replace a terminal phase such as failed or disabled.
+        if (
+          current?.directory === scope.directory &&
+          (current.status.revision > revision ||
+            (pollPublished && current.status.revision === revision && isWikiMaintenanceActive(current.status)))
+        ) {
+          return outcome
+        }
         maintenanceWrite.current += 1
+        maintenancePublication.current += 1
+        maintenanceStatus.current = { directory: scope.directory, status: outcome.maintenance }
         setMaintenanceState({ directory: scope.directory, status: outcome.maintenance })
         // A disabled refresh queued no work, so its revision is not this project's revision.
         if (outcome.status === "started") revisionRef.current = outcome.maintenance.revision
       }
-      const loaded = await readVisualization(true)
-      if (outcome.status === "started" && activeScope.current === scope) {
-        settleRevisionReload(revisionRef, reloadFailures, outcome.maintenance.revision, loaded)
-        if (loaded) setSettled({ directory: scope.directory, revision: outcome.maintenance.revision })
+      const read = await readVisualization(true)
+      if (read !== "superseded" && activeScope.current === scope) {
+        if (request.id === refreshSequence.current) {
+          if (outcome.status === "started") {
+            const loaded = read === "published"
+            settleRevisionReload(revisionRef, reloadFailures, outcome.maintenance.revision, loaded)
+            if (loaded) setSettled({ directory: scope.directory, revision: outcome.maintenance.revision })
+          } else {
+            // This refresh did not announce a revision. Let a poll settle or retry one it interrupted.
+            revisionRef.current = null
+          }
+        } else if (outcome.status !== "started" || revisionRef.current === outcome.maintenance.revision) {
+          // A newer refresh interrupted this request before it could settle. A started request releases
+          // only its own revision; a failed or disabled one releases the poll revision it interrupted.
+          revisionRef.current = null
+        }
       }
       return outcome
     } finally {
-      setRefreshing(false)
+      setRefreshing((current) => (current?.id === request.id ? null : current))
     }
   }, [scope, readVisualization])
 
   const settledRevision = settled?.directory === directory ? settled.revision : null
-  return { load, maintenance, refreshing, settledRevision, requestRefresh }
+  return { load, maintenance, refreshing: refreshing?.scope === scope, settledRevision, requestRefresh }
 }

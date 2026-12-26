@@ -262,6 +262,18 @@ describe("reading the wiki", () => {
     expect(document.activeElement).toBe(article().querySelector("h2"))
   })
 
+  test("moves focus to the first page when it is explicitly opened and reopened", async () => {
+    view.load = withPages(pages)
+    await render()
+
+    await open("quickstart.md")
+    expect(document.activeElement).toBe(article().querySelector("h2"))
+
+    await click("wiki.reader.back")
+    await open("quickstart.md")
+    expect(document.activeElement).toBe(article().querySelector("h2"))
+  })
+
   test("filters the list by what pages say", async () => {
     view.load = withPages(pages)
     await render()

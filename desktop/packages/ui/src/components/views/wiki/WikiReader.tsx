@@ -160,10 +160,9 @@ function WikiPageArticle({
 }: WikiPageArticleProps) {
   const { t, date } = useI18n()
   const headingRef = React.useRef<HTMLHeadingElement>(null)
-  const focusOnMount = React.useRef(takeFocus)
   React.useEffect(() => {
-    if (focusOnMount.current) headingRef.current?.focus()
-  }, [])
+    if (takeFocus) headingRef.current?.focus()
+  }, [takeFocus])
   const freshness = wikiPageFreshness(page)
   const pageFile = resolveSource(`${WIKI_FOLDER}/${page.path}`)
   const written = Date.parse(page.generatedAt)
