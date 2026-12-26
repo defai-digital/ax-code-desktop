@@ -7,7 +7,7 @@ import { requestSessionShare, useShareRequest } from "./shareRequest"
 
 vi.mock("@/lib/i18n", () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock("@/sync/sync-context", () => ({
-  useSessionMessageRecords: () => [],
+  useSessionMessageRecords: () => [{ info: { id: "last", role: "user" }, parts: [] }],
   useSessionQuestions: () => [],
   useSessionPermissions: () => [],
   useSessionStatus: () => undefined,
@@ -15,7 +15,9 @@ vi.mock("@/sync/sync-context", () => ({
 }))
 vi.mock("@/sync/session-actions", () => ({ respondToQuestion: vi.fn() }))
 vi.mock("@/sync/session-ui-store", () => ({ useSessionUIStore: {} }))
-vi.mock("@/hooks/useQueuedMessageAutoSend", () => ({ resolveSessionSendConfig: vi.fn() }))
+vi.mock("@/hooks/useQueuedMessageAutoSend", () => ({
+  resolveSessionSendConfig: () => ({ providerID: "fixture", modelID: "fixture" }),
+}))
 vi.mock("@/lib/ax-code/client", () => ({ ascendingId: vi.fn() }))
 vi.mock("@/components/ui/dialog", () => ({
   Dialog: ({ open, children }: { open: boolean; children: React.ReactNode }) => (open ? <div>{children}</div> : null),
@@ -65,4 +67,34 @@ it("only starts the selected session and waits for the previous owner to revoke"
   expect(actions).toEqual(["start", "stop"])
   await act(async () => revoke.resolve(Response.json({ state: "ended" })))
   expect(actions).toEqual(["start", "stop", "start"])
+})
+
+it("keeps a replacement share usable when the previous confirmation fails late", async () => {
+  const decision = Promise.withResolvers<Response>()
+  let starts = 0
+  const results: string[] = []
+  vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body))
+    if (body.action === "consume") return decision.promise
+    if (body.action === "stop") return Response.json({ state: "ended" })
+    if (body.result) results.push(body.result.status)
+    if (body.action === "start") {
+      return Response.json({
+        state: "live",
+        owner: String(++starts),
+        pending: { id: 1, text: "Hello", revision: JSON.stringify(["last", null, [], null, false]) },
+      })
+    }
+    return Response.json({ state: "live" })
+  })
+  const { container } = render(view("first"))
+  const click = (name: string) => act(async () => within(container).getByRole("button", { name }).click())
+  await click("remote.name")
+  await click("rightSidebar.contextNotesTodo.sendDialog.actions.send")
+  await click("remote.stop")
+  await click("remote.name")
+  await click("chat.permissionRequest.actions.reject")
+  await act(async () => decision.reject(new Error("Previous owner expired")))
+  expect(results).toEqual(["declined"])
+  expect(within(container).getByRole("status").textContent).toContain("remote.live")
 })

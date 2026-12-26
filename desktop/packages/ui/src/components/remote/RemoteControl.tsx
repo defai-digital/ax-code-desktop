@@ -65,7 +65,7 @@ function SessionControl({ sessionId, directory, title }: Target): React.ReactNod
   const [sending, setSending] = React.useState(false)
   const owner = React.useRef<string | undefined>(undefined)
   const polling = React.useRef<Promise<void> | undefined>(undefined)
-  const deciding = React.useRef(false)
+  const deciding = React.useRef<string | undefined>(undefined)
   const mounted = React.useRef(true)
   const result = React.useRef<Result | undefined>(undefined)
   const active = Boolean(grant && grant.state !== "ended")
@@ -208,8 +208,8 @@ function SessionControl({ sessionId, directory, title }: Target): React.ReactNod
 
   const decide = async (request: Request, approve: boolean) => {
     const token = owner.current
-    if (!token || deciding.current) return
-    deciding.current = true
+    if (!token || deciding.current === token) return
+    deciding.current = token
     setSending(true)
     let outcome: Result["status"] | undefined
     try {
@@ -254,11 +254,11 @@ function SessionControl({ sessionId, directory, title }: Target): React.ReactNod
       outcome = "sent"
     } catch {
       if (outcome !== "unknown") {
-        stop()
+        if (owner.current === token) stop()
         return
       }
     } finally {
-      deciding.current = false
+      if (deciding.current === token) deciding.current = undefined
       if (mounted.current && token === owner.current) {
         if (outcome) {
           result.current = { id: request.id, status: outcome }

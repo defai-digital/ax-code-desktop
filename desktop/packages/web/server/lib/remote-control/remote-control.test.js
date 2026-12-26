@@ -192,6 +192,23 @@ describe("outbound remote control", () => {
     await expect.poll(() => poll().state).toBe("live")
   })
 
+  it("releases the tunnel when the phone stops trying to reconnect", async () => {
+    const { origin, room, secret, poll, advance } = await setup()
+    const device = await phone(origin, room, secret)
+    await expect.poll(() => device.frames[0]?.type).toBe("compare")
+    poll({ action: "allow", code: device.frames[0].code })
+    await expect.poll(() => device.frames.at(-1)?.type).toBe("grant")
+    device.peer.close()
+    await expect.poll(() => poll().state).toBe("away")
+    for (let i = 0; i < 4; i++) {
+      advance(10_000)
+      expect(poll().state).toBe("away")
+    }
+    advance(5_000)
+    expect(poll().state).toBe("ended")
+    await expect(fetch(origin)).rejects.toThrow()
+  })
+
   it("closes failed starts and cannot resurrect a cancelled invitation", async () => {
     const failed = createGrant(async () => {
       throw new Error("offline")

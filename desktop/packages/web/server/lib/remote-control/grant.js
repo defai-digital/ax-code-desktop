@@ -6,6 +6,7 @@ import { createChannel, randomSecret } from "./phone/channel.js"
 const INVITE = 300_000
 const HOUR = 3_600_000
 const HEARTBEAT = 20_000
+const RECONNECT_WINDOW = 45_000
 
 // The phone cannot choose the directory, session, operation ID or an SDK method.
 // Only the local owner can consume a proposal, once, on a fresh screen.
@@ -18,6 +19,7 @@ export function createGrant(openTunnel, now = Date.now) {
   let ws
   let invite = randomSecret()
   let resume
+  let reconnectBy = Infinity
   let channel
   let code
   let state = "connecting"
@@ -44,7 +46,8 @@ export function createGrant(openTunnel, now = Date.now) {
   }
 
   function alive() {
-    if (now() >= expires || now() - heartbeat >= HEARTBEAT) end()
+    const time = now()
+    if (time >= expires || time >= reconnectBy || time - heartbeat >= HEARTBEAT) end()
     return state !== "ended"
   }
 
@@ -74,6 +77,7 @@ export function createGrant(openTunnel, now = Date.now) {
       return
     }
     if (state === "resuming" && data.type === "resume") {
+      reconnectBy = Infinity
       state = "live"
       publish()
       return
@@ -119,6 +123,8 @@ export function createGrant(openTunnel, now = Date.now) {
       channel?.close()
       channel = lastSent = snapshot = ws = undefined
       expireProposal()
+      // A failed handshake must not extend the phone's original reconnect window.
+      reconnectBy = Math.min(reconnectBy, now() + RECONNECT_WINDOW)
       state = "away"
     })
     state = resume ? "resuming" : "pairing"
