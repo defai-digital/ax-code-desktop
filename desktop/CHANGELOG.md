@@ -8,7 +8,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
-- Bundle the signed AX Code CLI 7.33.1 for macOS arm64, Windows x64 and Linux x64 and arm64.
+- Bundle the signed AX Code CLI 7.33.2 for macOS arm64, Windows x64 and Linux x64 and arm64.
 - Choose **Share session** from the title bar or sidebar to pair a phone through a temporary Cloudflare Tunnel.
   Desktop prepares the connection automatically and shows a QR code once the phone page is reachable.
   This replaces manual relay configuration. Compare six digits before allowing access and review each phone request.
