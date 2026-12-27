@@ -264,3 +264,79 @@ it("updates an uncertain delivery notice when the desktop later confirms it", as
   expect(element("result").textContent).toBe("sent")
   expect(send).toHaveBeenCalledOnce()
 })
+
+it("clears local access immediately while the phone's end notification is in transit", async () => {
+  const { element, page, sockets, storage, send, show, submit } = await openPhone()
+  element("leave").onclick()
+  expect(send).toHaveBeenCalledWith({ type: "leave" })
+  expect(storage.size).toBe(0)
+  expect(element("messages").children).toEqual([])
+  expect(element("controls").hidden).toBe(true)
+  show()
+  element("text").value = "Late"
+  submit("composer")
+  expect(send).toHaveBeenCalledTimes(1)
+  page.dispatchEvent(new Event("pagehide"))
+  await vi.advanceTimersByTimeAsync(500)
+  expect(sockets[0].close).toHaveBeenCalledOnce()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it("shows the result of a pending request after a tab reload without replaying it", async () => {
+  const phone = await openPhone()
+  phone.element("text").value = "Continue"
+  phone.submit("composer")
+  phone.show({}, { pending: 1 })
+  phone.page.dispatchEvent(new Event("pagehide"))
+  const tab = createPage({ storage: phone.storage })
+  await import("./phone.js")
+  tab.show({}, { pending: 1 })
+  expect(tab.element("send").disabled).toBe(true)
+  tab.show({}, { receipt: { id: 1, status: "declined" } })
+  expect(tab.element("result").textContent).toBe("declined")
+  expect(tab.element("send").disabled).toBe(false)
+  expect(tab.send).not.toHaveBeenCalled()
+})
+
+it("preserves a new answer even if it matches the text of the previous one", async () => {
+  const { element, show, submit } = await openPhone()
+  show(question("first"))
+  await vi.advanceTimersByTimeAsync(700)
+  element("answer").value = "No"
+  submit("question")
+  show(question("second"), { pending: 1 })
+  element("answer").value = "No"
+  element("answer").oninput()
+  show(question("second"), { receipt: { id: 1, status: "sent" } })
+  expect(element("answer").value).toBe("No")
+})
+
+it("does not erase a message that was edited and restored while waiting for a receipt", async () => {
+  const { element, show, submit } = await openPhone()
+  const input = element("text")
+  input.value = "Continue"
+  submit("composer")
+  input.value = "Continue!"
+  input.oninput()
+  input.value = "Continue"
+  input.oninput()
+  show({}, { receipt: { id: 1, status: "sent" } })
+  expect(input.value).toBe("Continue")
+})
+
+it("recovers a receipt that arrived during reload without storing message text", async () => {
+  const phone = await openPhone()
+  phone.element("text").value = "Private draft"
+  phone.submit("composer")
+  expect([...phone.storage.values()].join("")).not.toContain("Private draft")
+  phone.page.dispatchEvent(new Event("pagehide"))
+  const tab = createPage({ storage: phone.storage })
+  await import("./phone.js")
+  tab.show({}, { receipt: { id: 1, status: "sent" } })
+  expect(tab.element("result").textContent).toBe("sent")
+  expect(tab.send).not.toHaveBeenCalled()
+  const next = createPage({ storage: phone.storage })
+  await import("./phone.js")
+  next.show({}, { receipt: { id: 1, status: "sent" } })
+  expect(next.element("result").textContent).toBe("")
+})

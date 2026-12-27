@@ -34,14 +34,16 @@ anyone at the desktop. The computer must stay on with Desktop running.
 - **Locking the phone.** You can lock it, switch apps or reload the page and return at any time during the hour. A
   message sent just before still runs. Leaving the page clears the conversation from it.
 
-The phone reports each action as sent, queued, not sent or uncertain. Nothing is repeated automatically. After an
-uncertain result, read the conversation before you send again.
+The phone reports each action as sent, queued, not sent or uncertain. If you reload while waiting, the tab keeps
+the pending request number to match the result. It does not store the message text or replay the request.
+After an uncertain result, read the conversation before you send again.
 
 On Desktop you can open other conversations meanwhile. The dialog lists the last five phone actions. Turn on
 **Ask here before each phone message** to review messages and answers on the desktop first. Tool requests then stay on
 the desktop too. The option is off for every new connection. Finish reviewing a waiting message or answer before
 changing this setting. The phone waits for a fresh view after reconnecting before enabling its controls.
 
+Choosing **End access** on the phone immediately clears its view and reconnect credential while it notifies Desktop.
 Access ends after one hour, or earlier with **End access** on either device, when the conversation is deleted, archived
 or moved, or when the desktop window that started it closes. Ending it blocks new requests. Work that already started
 continues. A phone that is offline at that moment cannot be told; it clears the conversation from its screen within

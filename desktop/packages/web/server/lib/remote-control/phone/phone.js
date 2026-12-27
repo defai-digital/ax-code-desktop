@@ -8,10 +8,13 @@ let [room, secret] = location.hash.slice(1).split(".")
 history.replaceState(null, "", "/")
 let labels = {}
 let expires = 0
+let outstanding
 // A phone may discard a tab in the background. Only an approved tab stored something to return with.
 if (!secret) {
   try {
-    ;({ room, secret, expires, labels } = JSON.parse(sessionStorage.getItem(STORE) ?? "{}"))
+    const saved = JSON.parse(sessionStorage.getItem(STORE) ?? "{}")
+    ;({ room, secret, expires, labels } = saved)
+    if (Number.isSafeInteger(saved.awaiting) && saved.awaiting > 0) outstanding = { sequence: saved.awaiting }
     labels ??= {}
   } catch {
     // Storage can be blocked. The tab then needs a new code after a reload.
@@ -22,7 +25,6 @@ let channel
 let view
 let fresh = false
 let active = true
-let outstanding
 let notice = ""
 let noticeReceipt
 let lastSeen = Date.now()
@@ -37,7 +39,8 @@ const say = (id, text) => {
 
 function save() {
   try {
-    sessionStorage.setItem(STORE, JSON.stringify({ room, secret, expires, labels }))
+    // A reload can match the desktop's receipt without keeping or replaying the request body.
+    sessionStorage.setItem(STORE, JSON.stringify({ room, secret, expires, labels, awaiting: outstanding?.sequence }))
   } catch {
     // See above.
   }
@@ -51,17 +54,28 @@ function clearView() {
   view = undefined
 }
 
-function end() {
+function end(notifyDesktop = false) {
   if (!active) return
   active = false
   clearInterval(watchdog)
   clearTimeout(settling)
   clearTimeout(retry)
-  channel?.close()
-  socket?.close()
+  const link = channel
+  const peer = socket
+  const close = () => {
+    link?.close()
+    peer?.close()
+  }
+  if (notifyDesktop) {
+    // Let the final frame drain, but revoke local access before another input or a reload.
+    link.send({ type: "leave" })
+    setTimeout(close, 500)
+  } else {
+    close()
+  }
   clearView()
   get("text").value = get("answer").value = ""
-  secret = channel = undefined
+  secret = channel = socket = outstanding = undefined
   try {
     sessionStorage.removeItem(STORE)
   } catch {
@@ -165,6 +179,7 @@ function render(data) {
     notice = label(receipt.status)
     noticeReceipt = receipt.id
     outstanding = undefined
+    save()
   } else if (receipt && receipt.id === noticeReceipt) {
     // A late desktop result can settle a previously uncertain delivery.
     notice = label(receipt.status)
@@ -172,6 +187,7 @@ function render(data) {
     // The connection broke around the send and the desktop knows nothing about it. Never send it again by itself.
     notice = label("unknown")
     outstanding = undefined
+    save()
   }
   view = data
   fresh = true
@@ -183,6 +199,7 @@ function act(request, input) {
   if (!active || !fresh || outstanding || !view || view.pending || socket.readyState !== WebSocket.OPEN) return
   const sequence = (view.receipt?.id ?? 0) + 1
   outstanding = { sequence, socket, input, text: input?.value }
+  save()
   noticeReceipt = undefined
   notice = ""
   channel.send({ type: "act", sequence, ...request })
@@ -212,6 +229,7 @@ function receive(data) {
     case "refused":
       notice = label(data.reason)
       outstanding = undefined
+      save()
       update()
       break
     default:
@@ -276,6 +294,8 @@ get("question").onsubmit = (event) =>
   submit(event, "answer", { kind: "answer", target: view?.snapshot.question?.id })
 for (const id of ["text", "answer"]) {
   get(id).oninput = () => {
+    // The user may type the same text again before the first receipt arrives.
+    if (outstanding?.input === get(id)) outstanding.input = undefined
     notice = ""
     noticeReceipt = undefined
     update()
@@ -291,9 +311,7 @@ get("stop").onclick = () => act({ kind: "stop" })
 get("leave").onclick = () => {
   if (!active || !window.confirm(label("leave"))) return
   if (socket.readyState !== WebSocket.OPEN) return
-  channel.send({ type: "leave" })
-  get("leave").disabled = true
-  setTimeout(end, 500)
+  end(true)
 }
 document.addEventListener("visibilitychange", () => {
   if (document.hidden || !active || !expires) return
@@ -311,6 +329,7 @@ window.addEventListener("pagehide", () => {
   channel?.close()
   old?.close()
   clearView()
+  if (outstanding) outstanding = { sequence: outstanding.sequence }
   get("text").value = get("answer").value = ""
 })
 window.addEventListener("pageshow", (event) => {
