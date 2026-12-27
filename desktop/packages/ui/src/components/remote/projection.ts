@@ -6,6 +6,7 @@ import type { SessionMessageRecord } from "@/types/sessionMessages"
 
 export type Request = {
   id: number
+  requiresReview?: boolean
   kind: "message" | "answer" | "permission" | "stop"
   target?: string
   text?: string

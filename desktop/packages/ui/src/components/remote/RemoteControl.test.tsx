@@ -306,3 +306,29 @@ it("only starts the selected session and waits for the previous owner to revoke"
   await act(async () => revoke.resolve(Response.json({ state: "ended" })))
   expect(calls).toEqual(["start", "stop", "start"])
 })
+
+it("does not send the request under review when the desktop owner changes the preference", async () => {
+  const host = connectedHost()
+  const { container } = render(view("first"))
+  await click(container, "remote.name")
+  const toggle = () => act(async () => container.querySelector<HTMLElement>("[role=checkbox]")?.click())
+  await toggle()
+  host.pending = { id: 1, kind: "message", text: "Awaiting review" }
+  await poll()
+  await toggle()
+  await poll()
+  expect(actions.sendMessage).not.toHaveBeenCalled()
+  await click(container, "chat.permissionRequest.actions.reject")
+  expect(host.results).toEqual([{ id: 1, status: "declined" }])
+})
+
+it("honors review requested before the desktop received the next poll", async () => {
+  const host = connectedHost({ id: 1, kind: "message", text: "Check first", requiresReview: true })
+  const { container } = render(view("first"))
+  await click(container, "remote.name")
+  await poll()
+  expect(actions.sendMessage).not.toHaveBeenCalled()
+  await click(container, "rightSidebar.contextNotesTodo.sendDialog.actions.send")
+  expect(actions.sendMessage).toHaveBeenCalledOnce()
+  expect(host.results).toEqual([{ id: 1, status: "sent" }])
+})

@@ -413,3 +413,16 @@ describe("outbound remote control", () => {
     }
   })
 })
+
+it("keeps an existing request under review when later requests can run directly", async () => {
+  const { poll, device } = await approved(view({ confirmFirst: true }))
+  device.channel.send({ type: "act", sequence: 1, kind: "message", text: "Check first" })
+  await expect.poll(() => poll().pending?.id).toBe(1)
+  expect(poll({ snapshot: view() }).pending.requiresReview).toBe(true)
+  expect(poll({ action: "consume", id: 1 }).accepted).toBe(false)
+  expect(poll({ action: "consume", id: 1, reviewed: true }).accepted).toBe(true)
+  poll({ snapshot: view(), result: { id: 1, status: "sent" } })
+  device.channel.send({ type: "act", sequence: 2, kind: "message", text: "Next" })
+  await expect.poll(() => poll().pending?.id).toBe(2)
+  expect(poll({ action: "consume", id: 2 }).accepted).toBe(true)
+})

@@ -90,6 +90,7 @@ export function createGrant(openTunnel, { now = Date.now, labels = {}, onEnd = (
   function publish() {
     if (!alive() || state !== "live" || !snapshot) return
     const view = { type: "view", snapshot, expires, pending: pending?.id, receipt }
+    if (pending?.requiresReview) view.snapshot = { ...snapshot, confirmFirst: true }
     const next = JSON.stringify(view)
     if (lastSent === next) return
     channel.send(view)
@@ -124,6 +125,7 @@ export function createGrant(openTunnel, { now = Date.now, labels = {}, onEnd = (
     }
     const { kind, target, text, reply } = data
     pending = { id: ++sequence, kind, target, text, reply }
+    if (confirmFirst && kind !== "stop") pending.requiresReview = true
     publish()
   }
 
@@ -148,7 +150,7 @@ export function createGrant(openTunnel, { now = Date.now, labels = {}, onEnd = (
       channel = lastSent = snapshot = undefined
       // People send and then lock the phone, so an accepted request still runs. One that waits
       // for a desktop decision does not outlive the connection that asked for it.
-      if (confirmFirst) decline()
+      if (pending?.requiresReview) decline()
       state = "away"
     })
     state = resume ? "resuming" : "pairing"
@@ -213,6 +215,7 @@ export function createGrant(openTunnel, { now = Date.now, labels = {}, onEnd = (
     }
     if (body.action === "consume") {
       if (!CONNECTED.has(state) || !pending || pending.id !== body.id || pending.claimed) return { accepted: false }
+      if (pending.requiresReview && body.reviewed !== true) return { accepted: false }
       pending.claimed = true
       pending.deadline = now() + 60_000
       return { accepted: true }
@@ -236,6 +239,8 @@ export function createGrant(openTunnel, { now = Date.now, labels = {}, onEnd = (
     if (CONNECTED.has(state) && body.snapshot) {
       confirmFirst = body.snapshot.confirmFirst === true
       if (pending && refusal(pending, body.snapshot)) decline()
+      // Changing the preference cannot approve a request already waiting for a decision.
+      if (confirmFirst && pending && !pending.claimed && pending.kind !== "stop") pending.requiresReview = true
       if (state === "live") {
         snapshot = body.snapshot
         publish()

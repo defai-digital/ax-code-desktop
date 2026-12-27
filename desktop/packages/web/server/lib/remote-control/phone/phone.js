@@ -20,9 +20,11 @@ if (!secret) {
 let socket
 let channel
 let view
+let fresh = false
 let active = true
 let outstanding
 let notice = ""
+let noticeReceipt
 let lastSeen = Date.now()
 let connectedAt = 0
 let retry
@@ -83,7 +85,7 @@ function translate() {
 }
 
 function update() {
-  const online = active && Boolean(view) && socket?.readyState === WebSocket.OPEN
+  const online = active && fresh && Boolean(view) && socket?.readyState === WebSocket.OPEN
   const blocked = !online || Boolean(outstanding || view.pending)
   for (const control of controls) control.disabled = blocked
   // A card that just replaced another one ignores a tap that was meant for the previous one.
@@ -161,21 +163,27 @@ function render(data) {
     // Keep a draft that did not arrive, and one typed since.
     if (input && receipt.status !== "declined" && input.value === text) input.value = ""
     notice = label(receipt.status)
+    noticeReceipt = receipt.id
     outstanding = undefined
+  } else if (receipt && receipt.id === noticeReceipt) {
+    // A late desktop result can settle a previously uncertain delivery.
+    notice = label(receipt.status)
   } else if (outstanding && data.pending !== outstanding.sequence && outstanding.socket !== socket) {
     // The connection broke around the send and the desktop knows nothing about it. Never send it again by itself.
     notice = label("unknown")
     outstanding = undefined
   }
   view = data
+  fresh = true
   get("controls").hidden = get("leave").hidden = false
   update()
 }
 
 function act(request, input) {
-  if (!active || outstanding || !view || view.pending || socket.readyState !== WebSocket.OPEN) return
+  if (!active || !fresh || outstanding || !view || view.pending || socket.readyState !== WebSocket.OPEN) return
   const sequence = (view.receipt?.id ?? 0) + 1
   outstanding = { sequence, socket, input, text: input?.value }
+  noticeReceipt = undefined
   notice = ""
   channel.send({ type: "act", sequence, ...request })
   update()
@@ -213,6 +221,9 @@ function receive(data) {
 
 function connect() {
   clearTimeout(retry)
+  // An open socket is not actionable until this connection has supplied its own view.
+  fresh = false
+  channel?.close()
   if (!active || !crypto.subtle || !/^[\w-]{43}$/.test(room) || !/^[\w-]{43}$/.test(secret)) return end()
   if (expires && Date.now() >= expires) return end()
   connectedAt = Date.now()
@@ -225,7 +236,9 @@ function connect() {
       if (peer.readyState === WebSocket.OPEN) peer.send(frame)
     },
     ready: () => link.send({ type: resuming ? "resume" : "pair" }),
-    message: receive,
+    message: (data) => {
+      if (active && socket === peer) receive(data)
+    },
     error: () => (resuming ? peer.close() : end()),
   })
   channel = link
@@ -234,6 +247,7 @@ function connect() {
   peer.onclose = (event) => {
     link.close()
     if (socket !== peer) return
+    fresh = false
     // The one-use invitation is spent before approval. Only the approved tab
     // has a resume credential, including when the browser suspended its timers.
     if (!active || event.code === 4001 || !expires || Date.now() >= expires) return end()
@@ -263,6 +277,7 @@ get("question").onsubmit = (event) =>
 for (const id of ["text", "answer"]) {
   get(id).oninput = () => {
     notice = ""
+    noticeReceipt = undefined
     update()
   }
 }
@@ -292,6 +307,8 @@ window.addEventListener("pagehide", () => {
   clearTimeout(retry)
   const old = socket
   socket = undefined
+  fresh = false
+  channel?.close()
   old?.close()
   clearView()
   get("text").value = get("answer").value = ""

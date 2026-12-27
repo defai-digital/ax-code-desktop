@@ -370,7 +370,7 @@ export function RemoteControl({ current }: { current?: Target }): React.ReactNod
     }
   }
 
-  const decide = async (request: Request, approve: boolean) => {
+  const decide = async (request: Request, decision: "automatic" | "approve" | "reject") => {
     const token = owner.current
     const session = target.current
     if (!token || !session || deciding.current === token) return
@@ -380,11 +380,13 @@ export function RemoteControl({ current }: { current?: Target }): React.ReactNod
     try {
       await polling.current
       if (token !== owner.current || result.current?.id === request.id) return
-      if (!approve || !isCurrent(request, latest.current.screen)) {
+      if (decision === "reject" || !isCurrent(request, latest.current.screen)) {
         outcome = "declined"
         return
       }
-      const claim = await exchange({ owner: token, action: "consume", id: request.id })
+      const reviewed = decision === "approve"
+      if (!reviewed && request.kind !== "stop" && latest.current.screen.confirmFirst) return
+      const claim = await exchange({ owner: token, action: "consume", id: request.id, reviewed })
       if (!claim.accepted || token !== owner.current) return
       outcome = "declined"
       if (!ownsSession(session) || isGone(session) || !isCurrent(request, latest.current.screen)) return
@@ -416,10 +418,10 @@ export function RemoteControl({ current }: { current?: Target }): React.ReactNod
 
   // Stopping is always safe, so it never waits for a desktop decision.
   const request = grant?.pending
-  const asks = Boolean(request && confirmFirst && request.kind !== "stop")
+  const asks = Boolean(request && (confirmFirst || request.requiresReview) && request.kind !== "stop")
   // Every poll brings a new grant object, which retries a claim that failed to reach the server.
   React.useEffect(() => {
-    if (grant?.pending && !asks) void decideRef.current(grant.pending, true)
+    if (grant?.pending && !asks) void decideRef.current(grant.pending, "automatic")
   }, [grant, asks])
   // Once per request, so the user can close the dialog to read the conversation first.
   const asked = asks ? request?.id : undefined
@@ -506,7 +508,12 @@ export function RemoteControl({ current }: { current?: Target }): React.ReactNod
           )}
           {active && (
             <label className="flex items-center gap-2 typography-body">
-              <Checkbox checked={confirmFirst} onChange={setConfirmFirst} ariaLabel={t("remote.confirmFirst")} />
+              <Checkbox
+                checked={confirmFirst}
+                disabled={asks || sending}
+                onChange={setConfirmFirst}
+                ariaLabel={t("remote.confirmFirst")}
+              />
               <span>{t("remote.confirmFirst")}</span>
             </label>
           )}
@@ -543,10 +550,10 @@ export function RemoteControl({ current }: { current?: Target }): React.ReactNod
             )}
             {asks && request && (
               <>
-                <Button disabled={sending} variant="outline" onClick={() => void decide(request, false)}>
+                <Button disabled={sending} variant="outline" onClick={() => void decide(request, "reject")}>
                   {t("chat.permissionRequest.actions.reject")}
                 </Button>
-                <Button disabled={sending || !isCurrent(request, screen)} onClick={() => void decide(request, true)}>
+                <Button disabled={sending || !isCurrent(request, screen)} onClick={() => void decide(request, "approve")}>
                   {kinds[request.kind]}
                 </Button>
               </>

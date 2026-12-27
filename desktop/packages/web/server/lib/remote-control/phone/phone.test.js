@@ -229,3 +229,38 @@ it("does not keep an invitation that was never approved", async () => {
   expect(storage.size).toBe(0)
   expect(element("status").textContent).toContain("Access ended")
 })
+
+it("waits for a fresh view before enabling controls after a phone wakes up", async () => {
+  const { element, sockets, show, submit, send } = await openPhone()
+  await vi.advanceTimersByTimeAsync(11000)
+  globalThis.document.dispatchEvent(new Event("visibilitychange"))
+  expect(sockets).toHaveLength(2)
+  expect(element("send").disabled).toBe(true)
+  element("text").value = "Continue"
+  submit("composer")
+  expect(send).not.toHaveBeenCalled()
+  show()
+  expect(element("send").disabled).toBe(false)
+  submit("composer")
+  expect(send).toHaveBeenCalledOnce()
+})
+
+it("ignores late updates from the socket left behind by page navigation", async () => {
+  const { page, element, show } = await openPhone()
+  page.dispatchEvent(new Event("pagehide"))
+  show({ title: "Earlier title" })
+  expect(element("messages").children).toEqual([])
+  expect(element("title").textContent).toBe("")
+  expect(element("controls").hidden).toBe(true)
+})
+
+it("updates an uncertain delivery notice when the desktop later confirms it", async () => {
+  const { element, show, submit, send } = await openPhone()
+  element("text").value = "Continue"
+  submit("composer")
+  show({}, { receipt: { id: 1, status: "unknown" } })
+  expect(element("result").textContent).toBe("unknown")
+  show({}, { receipt: { id: 1, status: "sent" } })
+  expect(element("result").textContent).toBe("sent")
+  expect(send).toHaveBeenCalledOnce()
+})

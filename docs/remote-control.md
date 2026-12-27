@@ -39,7 +39,8 @@ uncertain result, read the conversation before you send again.
 
 On Desktop you can open other conversations meanwhile. The dialog lists the last five phone actions. Turn on
 **Ask here before each phone message** to review messages and answers on the desktop first. Tool requests then stay on
-the desktop too. The option is off for every new connection.
+the desktop too. The option is off for every new connection. Finish reviewing a waiting message or answer before
+changing this setting. The phone waits for a fresh view after reconnecting before enabling its controls.
 
 Access ends after one hour, or earlier with **End access** on either device, when the conversation is deleted, archived
 or moved, or when the desktop window that started it closes. Ending it blocks new requests. Work that already started
