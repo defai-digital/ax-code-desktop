@@ -17,6 +17,9 @@ All notable changes to this project will be documented in this file.
 
 - Keep remote control for the full hour when the phone is locked or its page reloads, when the desktop window is hidden,
   and when you open another conversation. The computer no longer goes to sleep when idle while a phone is connected.
+
+### Security
+
 - Update the libraries behind diagrams, math and update checks (DOMPurify, es-toolkit, parse5, semver) to releases that
   fix published security advisories. The packaging and test tools move to patched tar, node-gyp, minimatch and ws.
 
