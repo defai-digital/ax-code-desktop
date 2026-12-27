@@ -340,3 +340,30 @@ it("recovers a receipt that arrived during reload without storing message text",
   next.show({}, { receipt: { id: 1, status: "sent" } })
   expect(next.element("result").textContent).toBe("")
 })
+
+it("keeps a refusal visible when a view repeats the previous receipt", async () => {
+  const { element, message, show, submit } = await openPhone()
+  element("text").value = "First"
+  submit("composer")
+  show({}, { receipt: { id: 1, status: "sent" } })
+  element("text").value = "Second"
+  submit("composer")
+  message({ type: "refused", reason: "stale" })
+  expect(element("result").textContent).toBe("changed")
+  show()
+  expect(element("result").textContent).toBe("changed")
+})
+
+it("disables controls when a stale closing socket clears the view", async () => {
+  const { element, sockets } = await openPhone()
+  const started = Date.now()
+  await vi.advanceTimersByTimeAsync(700)
+  expect(element("send").disabled).toBe(false)
+  sockets[0].readyState = 2
+  await vi.advanceTimersByTimeAsync(48_000)
+  expect(Date.now() - started).toBeGreaterThan(45_000)
+  expect(element("messages").children).toEqual([])
+  expect(element("send").disabled).toBe(true)
+  expect(element("allow").disabled).toBe(true)
+  expect(element("deny").disabled).toBe(true)
+})

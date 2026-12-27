@@ -338,7 +338,10 @@ window.addEventListener("pageshow", (event) => {
 const watchdog = setInterval(() => {
   if (!active || !socket) return
   if (expires && Date.now() >= expires) return end()
-  if (view && Date.now() - lastSeen > 45_000) clearView()
+  if (view && Date.now() - lastSeen > 45_000) {
+    clearView()
+    update()
+  }
   if (socket.readyState <= WebSocket.OPEN && Date.now() - Math.max(lastSeen, connectedAt) > 15_000) {
     if (expires) reconnect()
     else end()
