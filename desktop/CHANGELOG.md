@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [7.30.36] - 2026-12-26
+
+### Fixed
+
+- Keep phone drafts tied to the current question. Switching between a follow-up and an answer, or receiving
+  another question with the same wording, clears the old draft. Status updates preserve it.
+- Clear the shared transcript and draft and close the phone connection when leaving the page, including
+  navigation through browser history.
+
 ## [7.30.35] - 2026-12-26
 
 ### Changed
