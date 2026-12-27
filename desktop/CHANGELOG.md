@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [7.30.38] - 2026-12-26
+
+### Fixed
+
+- Clear the phone view and reconnect credential as soon as you confirm **End access**, even if you reload immediately.
+- Show the outcome of a pending phone request after a reload without saving or resending its text.
+- Preserve a new message or answer when a delayed confirmation arrives for an earlier draft with the same wording.
+
 ## [7.30.37] - 2026-12-26
 
 ### Changed
