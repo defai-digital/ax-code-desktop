@@ -4,17 +4,23 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [7.30.37] - 2026-12-26
+
 ### Changed
 
 - Work from the phone without going back to the computer. After you compare the code once, phone messages go straight
   to the conversation, or into its queue while a run is working. **Share session** is now called **Remote control**.
-- Answer questions by option or text, allow a tool request once or deny it, and stop a run from the phone. Requests that
-  the phone cannot show in full can only be allowed on the desktop.
+- Answer questions by option or text, allow a tool request once or deny it, and stop a run from the phone. Review the
+  displayed action before allowing it. Large edits may show only the path and a notice about the omitted change.
 - Show the phone page in the desktop's language, with plain labels instead of "Follow up" and "Request".
 - Choose **Ask here before each phone message** to keep reviewing messages on the desktop. It is off by default.
 
 ### Fixed
 
+- Keep messages and answers under review until the desktop owner makes a decision. Changing the preference no
+  longer sends a waiting request.
+- Wait for fresh conversation data before enabling phone actions after reconnecting. Ignore late updates from an
+  old connection and correct an uncertain delivery notice when the desktop confirms the outcome.
 - Keep remote control for the full hour when the phone is locked or its page reloads, when the desktop window is hidden,
   and when you open another conversation. The computer no longer goes to sleep when idle while a phone is connected.
 
