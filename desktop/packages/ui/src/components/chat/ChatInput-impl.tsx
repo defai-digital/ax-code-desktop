@@ -1804,9 +1804,13 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({ onOpenSettings, scrollTo
     if (consumesQueue) {
       for (let i = 0; i < queuedMessagesToSend.length; i++) {
         const queuedMsg = queuedMessagesToSend[i]
-        const { sanitizedText, mention } = parseAgentMentions(queuedMsg.content, agents)
-        const { sanitizedText: queuedText, attachments: mentionAttachments } = extractInlineFileMentions(sanitizedText)
-        addMentionedSkills(queuedText)
+        const { sanitizedText, mention } = queuedMsg.plainText
+          ? { sanitizedText: queuedMsg.content, mention: null }
+          : parseAgentMentions(queuedMsg.content, agents)
+        const { sanitizedText: queuedText, attachments: mentionAttachments } = queuedMsg.plainText
+          ? { sanitizedText, attachments: [] }
+          : extractInlineFileMentions(sanitizedText)
+        if (!queuedMsg.plainText) addMentionedSkills(queuedText)
 
         // Use agent mention from first message that has one
         if (!agentMentionName && mention?.name) {

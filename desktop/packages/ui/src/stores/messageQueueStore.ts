@@ -10,6 +10,11 @@ export interface QueuedMessage {
   id: string
   content: string
   attachments?: AttachedFile[]
+  /**
+   * Written on a phone. `@` stays text: the desktop attaches a mentioned file without a tool permission, and the
+   * person on the phone sees no attachment.
+   */
+  plainText?: boolean
   createdAt: number
   /**
    * Stable id for this entry's prompt, minted at the first dispatch attempt and reused
@@ -262,6 +267,7 @@ export const useMessageQueueStore = create<MessageQueueStore>()(
             id,
             content: message.content,
             attachments: message.attachments,
+            ...(message.plainText && { plainText: true }),
             createdAt: Date.now(),
             sendConfig: message.sendConfig,
           }

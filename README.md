@@ -186,7 +186,7 @@ Alpine and other musl-based distributions are not supported.
 ## Security
 
 The UI, managed server, coding runtime and native bridges keep their loopback boundary. Remote host switching,
-The Desktop API stays on loopback. Choose **Share session** to pair a phone with the current conversation
+The Desktop API stays on loopback. Choose **Remote control** to work in the current conversation from a phone
 through a temporary Cloudflare Tunnel. Scan the QR code and compare six digits before allowing access.
 See [Remote Control](docs/remote-control.md).
 

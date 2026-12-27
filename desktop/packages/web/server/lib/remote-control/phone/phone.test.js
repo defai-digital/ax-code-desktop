@@ -10,80 +10,222 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-async function openPhone() {
+const createElement = () => {
+  const element = {
+    value: "",
+    textContent: "",
+    hidden: false,
+    disabled: false,
+    children: [],
+    dataset: {},
+    append: vi.fn(),
+    setAttribute: vi.fn(),
+    replaceChildren: (...children) => {
+      element.children = children
+    },
+  }
+  return element
+}
+
+function createPage({ hash = "", storage = new Map() } = {}) {
   vi.useFakeTimers()
+  vi.resetModules()
+  createChannel.mockReset()
   const elements = new Map()
-  function element(id) {
-    if (!elements.has(id)) elements.set(id, { value: "", replaceChildren: vi.fn() })
+  const element = (id) => {
+    if (!elements.has(id)) elements.set(id, createElement())
     return elements.get(id)
   }
-  const page = Object.assign(new EventTarget(), { innerHeight: 800, scrollY: 0, requestAnimationFrame: vi.fn() })
-  const close = vi.fn()
+  const page = Object.assign(new EventTarget(), {
+    innerHeight: 800,
+    scrollY: 0,
+    requestAnimationFrame: vi.fn(),
+    confirm: () => true,
+  })
+  const sockets = []
   const send = vi.fn()
   vi.stubGlobal("window", page)
-  vi.stubGlobal("document", {
-    body: { scrollHeight: 0 },
-    getElementById: element,
-    querySelector: element,
-    createElement: () => ({ dataset: {}, append: vi.fn() }),
-  })
+  vi.stubGlobal(
+    "document",
+    Object.assign(new EventTarget(), {
+      hidden: false,
+      body: { scrollHeight: 0 },
+      documentElement: { lang: "en" },
+      getElementById: element,
+      createElement,
+    }),
+  )
   vi.stubGlobal("history", { replaceState: vi.fn() })
-  vi.stubGlobal("location", { hash: "#" + "a".repeat(43) + "." + "b".repeat(43), origin: "https://phone.test" })
+  vi.stubGlobal("location", { hash, origin: "https://phone.test" })
+  vi.stubGlobal("sessionStorage", {
+    getItem: (key) => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value),
+    removeItem: (key) => storage.delete(key),
+  })
   vi.stubGlobal(
     "WebSocket",
     class {
       static OPEN = 1
+      static CLOSED = 3
       readyState = 1
-      close = close
+      close = vi.fn()
+      constructor() {
+        sockets.push(this)
+      }
     },
   )
-  createChannel.mockReturnValue({ send, close: vi.fn() })
-  await import("./phone.js")
-  const { message } = createChannel.mock.calls[0][2]
-  message({ type: "grant", resume: "fixture" })
-  const show = (changes = {}) =>
+  createChannel.mockImplementation(() => ({ send, close: vi.fn(), open: vi.fn() }))
+  const message = (data) => createChannel.mock.calls.at(-1)[2].message(data)
+  let receipt
+  const show = (snapshot = {}, extra = {}) => {
+    receipt = extra.receipt ?? receipt
     message({
       type: "view",
       expires: Date.now() + 3600000,
-      snapshot: { title: "Project", messages: [{ role: "user", text: "Hello" }], canSend: true, ...changes },
+      receipt,
+      ...extra,
+      snapshot: { title: "Project", messages: [{ role: "user", text: "Hello" }], canSend: true, ...snapshot },
     })
-  show()
-  const submit = () => element("form").onsubmit({ preventDefault: vi.fn() })
-  return { show, page, element, input: element("text"), submit, send, close }
+  }
+  const submit = (id) => element(id).onsubmit({ preventDefault: vi.fn() })
+  return { page, element, sockets, send, message, show, submit, storage }
 }
 
-it("never submits an old follow-up as an answer or reuses an answer for another question", async () => {
-  const { show, input, submit, send } = await openPhone()
-  input.value = "Follow up"
-  show({ questionId: "first", question: "Proceed?" })
-  submit()
+const labels = {
+  language: "fr",
+  stale: "changed",
+  declined: "declined",
+  unknown: "unknown",
+  sent: "sent",
+  ended: "ended",
+  reconnecting: "reconnecting",
+  sending: "sending",
+  ends: "until {time}",
+}
+
+async function openPhone() {
+  const phone = createPage({ hash: "#" + "a".repeat(43) + "." + "b".repeat(43) })
+  await import("./phone.js")
+  phone.message({ type: "compare", code: "123456", labels })
+  phone.message({ type: "grant", resume: "c".repeat(43), ttl: 3600000 })
+  phone.show()
+  return phone
+}
+
+const question = (id) => ({ question: { id, text: "Proceed?", options: ["Yes"], custom: true } })
+
+it("sends a message directly and clears the draft only once it arrived", async () => {
+  const { element, send, show, submit, message } = await openPhone()
+  element("text").value = "/tmp"
+  submit("composer")
+  expect(send).toHaveBeenLastCalledWith({ type: "act", sequence: 1, kind: "message", text: "/tmp" })
+  expect(element("result").textContent).toBe("sending")
+  expect(globalThis.document.documentElement.lang).toBe("fr")
+  message({ type: "refused", reason: "stale" })
+  expect(element("result").textContent).toBe("changed")
+  expect(element("text").value).toBe("/tmp")
+  submit("composer")
+  show({}, { pending: 1 })
+  submit("composer")
+  expect(send).toHaveBeenCalledTimes(2)
+  show({}, { receipt: { id: 1, status: "sent" } })
+  expect(element("text").value).toBe("")
+  expect(element("result").textContent).toBe("sent")
+})
+
+it("keeps a message draft apart from answers, and answers apart from each other", async () => {
+  const { element, send, show, submit } = await openPhone()
+  element("text").value = "Later"
+  show(question("first"))
+  element("answer").value = "No"
+  show({ ...question("first"), status: "changed" })
+  expect(element("answer").value).toBe("No")
+  show(question("second"))
+  expect(element("answer").value).toBe("")
+  submit("question")
   expect(send).not.toHaveBeenCalled()
-  input.value = "Yes"
-  show({ questionId: "second", question: "Proceed?" })
-  expect(input.value).toBe("")
-  input.value = "No"
+  await vi.advanceTimersByTimeAsync(700)
+  element("options").children[0].onclick()
+  expect(send).toHaveBeenLastCalledWith({ type: "act", sequence: 1, kind: "answer", target: "second", text: "Yes" })
+  expect(element("text").value).toBe("Later")
+})
+
+it("answers the tool request it shows and cannot allow one that needs the desktop", async () => {
+  const { element, send, show } = await openPhone()
+  show({ permission: { id: "p", name: "computer", detail: "", canAllow: false } })
+  await vi.advanceTimersByTimeAsync(700)
+  expect(element("allow").disabled).toBe(true)
+  expect(element("deny").disabled).toBe(false)
+  element("deny").onclick()
+  expect(send).toHaveBeenLastCalledWith({
+    type: "act",
+    sequence: 1,
+    kind: "permission",
+    target: "p",
+    reply: "reject",
+  })
+})
+
+it("ignores a tap that was meant for the request that was just replaced", async () => {
+  const { element, show } = await openPhone()
+  show({ permission: { id: "first", name: "read", detail: "a.ts", canAllow: true } })
+  await vi.advanceTimersByTimeAsync(700)
+  expect(element("allow").disabled).toBe(false)
+  show({ permission: { id: "second", name: "bash", detail: "make", canAllow: true } })
+  expect(element("allow").disabled).toBe(true)
+  await vi.advanceTimersByTimeAsync(699)
+  expect(element("allow").disabled).toBe(true)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(element("allow").disabled).toBe(false)
+})
+
+it("does not repeat a message whose delivery is uncertain after a reconnect", async () => {
+  const { element, send, show, submit, sockets } = await openPhone()
+  element("text").value = "Continue"
+  submit("composer")
+  sockets.at(-1).readyState = 3
+  sockets.at(-1).onclose({ code: 1006 })
+  expect(element("status").textContent).toBe("reconnecting")
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(sockets).toHaveLength(2)
   show()
-  expect(input.value).toBe("")
+  expect(send).toHaveBeenCalledTimes(1)
+  expect(element("result").textContent).toBe("unknown")
+  expect(element("text").value).toBe("Continue")
 })
 
-it("preserves drafts for the same target when status or messages change", async () => {
-  const { show, input, submit, send } = await openPhone()
-  const question = { questionId: "first", question: "Proceed?" }
-  show(question)
-  input.value = "Yes"
-  show({ ...question, status: "Idle", revision: "new" })
-  submit()
-  expect(send).toHaveBeenCalledWith({ type: "propose", sequence: 1, revision: "new", text: "Yes" })
-})
-
-it("clears the transcript and draft before a phone page can enter the back-forward cache", async () => {
-  const { page, element, input, close } = await openPhone()
-  input.value = "Draft"
+it("clears the conversation when the page is left and returns with the stored credential", async () => {
+  const { page, element, sockets, storage } = await openPhone()
+  element("text").value = "Draft"
   page.dispatchEvent(new Event("pagehide"))
-  expect(element("messages").replaceChildren).toHaveBeenLastCalledWith()
-  expect(element("form").hidden).toBe(true)
-  expect(element("title").textContent).toBe("Remote Control")
-  expect(input.value).toBe("")
-  expect(close).toHaveBeenCalledOnce()
+  expect(element("messages").children).toEqual([])
+  expect(element("controls").hidden).toBe(true)
+  expect(element("title").textContent).toBe("")
+  expect(element("text").value).toBe("")
+  expect(sockets[0].close).toHaveBeenCalledOnce()
+  page.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }))
+  expect(sockets).toHaveLength(2)
+
+  const reloaded = createPage({ storage })
+  await import("./phone.js")
+  createChannel.mock.calls[0][2].ready()
+  expect(createChannel.mock.calls[0][0]).toBe("c".repeat(43))
+  expect(reloaded.send).toHaveBeenCalledWith({ type: "resume" })
+})
+
+it("forgets everything when the desktop ends access", async () => {
+  const { element, sockets, storage } = await openPhone()
+  sockets[0].onclose({ code: 4001 })
+  expect(element("messages").children).toEqual([])
+  expect(element("status").textContent).toBe("ended")
+  expect(storage.size).toBe(0)
   expect(vi.getTimerCount()).toBe(0)
+})
+
+it("does not keep an invitation that was never approved", async () => {
+  const { page, element, storage } = createPage({ hash: "#" + "a".repeat(43) + "." + "b".repeat(43) })
+  await import("./phone.js")
+  page.dispatchEvent(new Event("pagehide"))
+  expect(storage.size).toBe(0)
+  expect(element("status").textContent).toContain("Access ended")
 })

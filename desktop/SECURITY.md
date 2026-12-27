@@ -32,9 +32,11 @@ Security reports related to any of these areas are especially appreciated.
 The UI, server, native bridges and runtime listen on loopback. SSH instance access, remote host switching,
 LAN binding and public tunnels to Desktop APIs are disabled at runtime.
 
-[Share session](../docs/remote-control.md) starts a temporary Cloudflare Quick Tunnel to a separate phone-only
+[Remote control](../docs/remote-control.md) starts a temporary Cloudflare Quick Tunnel to a separate phone-only
 listener after a local gesture. Cloudflare delivers executable browser assets and must be trusted.
-The phone receives conversation text only after local confirmation. Every proposed action needs another decision.
+The phone receives conversation text only after the owner compares a code and allows it locally. For up to one hour it
+can then send instructions to that one conversation, answer its questions, allow a fully shown tool request once, and
+stop its run, without another local decision.
 Report any cross-session disclosure, consent bypass, stale approval or failure to revoke through the private
 reporting process above. Remove invitations, codes and session text from reports.
 

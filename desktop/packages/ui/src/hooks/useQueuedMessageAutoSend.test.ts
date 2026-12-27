@@ -285,6 +285,14 @@ describe("buildQueuedAutoSendPayload", () => {
     expect(payload?.primaryAttachments).toEqual([])
   })
 
+  test("keeps mentions in a phone message as text", () => {
+    visibleAgents = [{ name: "Builder", mode: "subagent", permission: [], options: {} } as Agent]
+    const content = "@Builder read @/private/notes.txt"
+    const payload = buildQueuedAutoSendPayload([{ id: "queued-phone", content, plainText: true, createdAt: 1 }])
+    expect(payload).toMatchObject({ primaryText: content, plainText: true, primaryAttachments: [] })
+    expect(payload?.agentMentionName).toBeUndefined()
+  })
+
   test("uses the configured visible agents when parsing queued mentions", () => {
     visibleAgents = [
       {

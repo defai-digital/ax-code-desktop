@@ -1,7 +1,7 @@
 import { once } from "node:events"
 import { createServer, request } from "node:http"
 import express from "express"
-import { describe, expect, it, afterEach } from "vitest"
+import { describe, expect, it, afterEach, vi } from "vitest"
 import { WebSocket } from "ws"
 import { createGrant } from "./grant.js"
 import { createChannel, randomSecret } from "./phone/channel.js"
@@ -45,15 +45,29 @@ async function phone(origin, room, secret, resume = false) {
   return { peer, frames, wire, channel }
 }
 
+const view = (extra = {}) => ({ messages: [], running: false, canSend: true, confirmFirst: false, ...extra })
+
+async function approved(snapshot = view()) {
+  const host = await setup()
+  const device = await phone(host.origin, host.room, host.secret)
+  await expect.poll(() => device.frames[0]?.type).toBe("compare")
+  host.poll({ action: "allow", code: device.frames[0].code, snapshot })
+  await expect.poll(() => device.frames.at(-1)?.type).toBe("view")
+  const { resume } = device.frames.find((frame) => frame.type === "grant")
+  return { ...host, device, resume }
+}
+
 async function setup() {
   let time = 1_000_000
   let origin
+  let tunnel
   const host = createGrant(
-    async (port) => {
+    async (port, signal) => {
+      tunnel = signal
       origin = "http://127.0.0.1:" + port
       return "https://phone.test"
     },
-    () => time,
+    { now: () => time, labels: { compare: "Compare" } },
   )
   cleanup.push(host.end)
   const poll = (body = {}) => host.exchange(body)
@@ -64,6 +78,7 @@ async function setup() {
     origin,
     room,
     secret,
+    tunnel: () => tunnel,
     advance(ms) {
       time += ms
     },
@@ -93,13 +108,18 @@ describe("outbound remote control", () => {
 
   it("requires the owner token before any local decision, including revoke", async () => {
     let stopped = false
+    const changes = []
     const app = express()
-    registerRemoteControl(app, async (_port, signal) => {
-      signal.addEventListener("abort", () => {
-        stopped = true
-      })
-      return "https://phone.test"
-    })
+    registerRemoteControl(
+      app,
+      async (_port, signal) => {
+        signal.addEventListener("abort", () => {
+          stopped = true
+        })
+        return "https://phone.test"
+      },
+      (active) => changes.push(active),
+    )
     const url = (await listen(createServer(app))) + "/api/system/remote-control"
     const post = (body) =>
       fetch(url, {
@@ -110,11 +130,13 @@ describe("outbound remote control", () => {
     const { owner } = await (await post({ action: "start" })).json()
     expect(owner).toMatch(/^[\w-]{43}$/)
     expect((await post({ action: "start" })).status).toBe(409)
+    expect(changes).toEqual([true])
     expect((await post({ action: "allow" })).status).toBe(403)
     expect((await post({ owner: "bad", action: "consume" })).status).toBe(403)
     expect((await post({ owner: "bad", action: "stop" })).status).toBe(403)
     expect((await (await post({ owner, action: "stop" })).json()).state).toBe("ended")
     expect(stopped).toBe(true)
+    expect(changes).toEqual([true, false])
     expect((await post({ owner, action: "poll" })).status).toBe(403)
   })
 
@@ -155,7 +177,7 @@ describe("outbound remote control", () => {
         assigned("https://phone.test")
         return ready.promise
       },
-      () => time,
+      { now: () => time },
     )
     cleanup.push(grant.end)
     for (let i = 0; i < 15; i++) {
@@ -178,33 +200,35 @@ describe("outbound remote control", () => {
     expect(grant.exchange({}).state).toBe("ended")
   })
 
+  it("tells the phone that access ended before it takes the tunnel away", async () => {
+    const { poll, device, tunnel } = await approved()
+    const closed = once(device.peer, "close")
+    expect(poll({ action: "stop" }).state).toBe("ended")
+    expect(tunnel().aborted).toBe(false)
+    expect((await closed)[0]).toBe(4001)
+    await expect.poll(() => tunnel().aborted).toBe(true)
+  })
+
   it("releases an unresponsive phone socket for authenticated resume", async () => {
-    const { origin, room, secret, poll, advance } = await setup()
-    const device = await phone(origin, room, secret)
-    await expect.poll(() => device.frames[0]?.type).toBe("compare")
-    poll({ action: "allow", code: device.frames[0].code })
-    await expect.poll(() => device.frames.at(-1)?.type).toBe("grant")
-    advance(11000)
-    poll()
-    advance(11000)
+    const { origin, room, poll, advance, resume } = await approved()
+    advance(21_000)
     await expect.poll(() => poll().state, { timeout: 2500 }).toBe("away")
-    await phone(origin, room, device.frames.at(-1).resume, true)
+    await phone(origin, room, resume, true)
     await expect.poll(() => poll().state).toBe("live")
   })
 
-  it("releases the tunnel when the phone stops trying to reconnect", async () => {
-    const { origin, room, secret, poll, advance } = await setup()
-    const device = await phone(origin, room, secret)
-    await expect.poll(() => device.frames[0]?.type).toBe("compare")
-    poll({ action: "allow", code: device.frames[0].code })
-    await expect.poll(() => device.frames.at(-1)?.type).toBe("grant")
+  it("lets a locked phone return at any time until the hour ends", async () => {
+    const { origin, room, poll, advance, device, resume } = await approved()
     device.peer.close()
     await expect.poll(() => poll().state).toBe("away")
-    for (let i = 0; i < 4; i++) {
-      advance(10_000)
-      expect(poll().state).toBe("away")
-    }
-    advance(5_000)
+    advance(50 * 60_000)
+    expect(poll().state).toBe("away")
+    const returned = await phone(origin, room, resume, true)
+    await expect.poll(() => poll({ snapshot: view() }).state).toBe("live")
+    await expect.poll(() => returned.frames.at(-1)?.type).toBe("view")
+    returned.peer.close()
+    await expect.poll(() => poll().state).toBe("away")
+    advance(10 * 60_000)
     expect(poll().state).toBe("ended")
     await expect(fetch(origin)).rejects.toThrow()
   })
@@ -230,47 +254,29 @@ describe("outbound remote control", () => {
     expect(pending.exchange({})).toEqual({ state: "ended" })
   })
 
-  it("requires a matching local decision before projection and resumes only the approved phone", async () => {
-    const { origin, room, secret, poll, advance } = await setup()
+  it("shows nothing before the code is allowed and resumes only the approved phone", async () => {
+    const { origin, room, secret, poll } = await setup()
     const device = await phone(origin, room, secret)
-    const snapshot = { title: "Private conversation", revision: "rev", canSend: true, messages: [] }
+    const snapshot = view({ title: "Private conversation" })
     await expect.poll(() => device.frames.length).toBe(1)
-    const { code } = device.frames[0]
+    const { code, labels } = device.frames[0]
     expect(code).toMatch(/^\d{6}$/)
-    expect(poll({ action: "allow", code: "wrong", snapshot })).toMatchObject({
-      state: "confirm",
-      code,
-      link: undefined,
-    })
+    expect(labels).toEqual({ compare: "Compare" })
+    expect(poll({ action: "allow", code: "wrong", snapshot })).toMatchObject({ state: "confirm", code, link: undefined })
     expect(device.frames).toHaveLength(1)
     poll({ action: "allow", code, snapshot })
     await expect.poll(() => device.frames.at(-1)?.type).toBe("view")
     expect(device.frames.at(-1).snapshot).toEqual(snapshot)
     expect(device.wire.map((frame) => Buffer.from(frame).toString()).join("")).not.toContain(snapshot.title)
-    const invite = device.frames.find((frame) => frame.type === "grant")
-    const proposal = { type: "propose", revision: "rev", text: "continue", sequence: 1, sessionId: "other" }
-    device.channel.send(proposal)
-    await expect.poll(() => poll({ snapshot }).pending).toEqual({ id: 1, revision: "rev", text: "continue" })
-    const consume = { action: "consume", id: 1, revision: "rev" }
-    expect(poll({ ...consume, revision: "wrong" }).accepted).toBe(false)
-    expect(poll(consume).accepted).toBe(true)
-    expect(poll(consume).accepted).toBe(false)
-    poll({ snapshot, result: { id: 1, status: "sent" } })
-    advance(3000)
-    device.channel.send(proposal)
-    await expect.poll(() => device.frames.at(-1)?.type).toBe("stale")
-    expect(poll({ snapshot }).pending).toBeUndefined()
+    const { resume } = device.frames.find((frame) => frame.type === "grant")
     device.peer.close()
     await expect.poll(() => poll().state).toBe("away")
-    const resumed = await phone(origin, room, invite.resume, true)
+    // Someone who knows the address but not the credential cannot get in, and cannot end the share either.
+    await phone(origin, room, randomSecret(), true)
+    await expect.poll(() => poll().state).toBe("away")
+    const resumed = await phone(origin, room, resume, true)
     await expect.poll(() => poll().state).toBe("live")
     expect(resumed.frames).toHaveLength(0)
-    await expect
-      .poll(() => {
-        poll({ snapshot })
-        return resumed.frames[0]?.receipt?.status
-      })
-      .toBe("sent")
     const closed = once(resumed.peer, "close")
     poll({ action: "stop" })
     await closed
@@ -278,71 +284,132 @@ describe("outbound remote control", () => {
     await expect(fetch(origin + "/api/session")).rejects.toThrow()
   })
 
-  it("checks phone liveness even while every desktop poll changes the view", async () => {
-    const { origin, room, secret, poll, advance } = await setup()
-    const device = await phone(origin, room, secret)
-    await expect.poll(() => device.frames[0]?.type).toBe("compare")
-    const snapshot = { revision: "start", canSend: false, messages: [] }
-    poll({ action: "allow", code: device.frames[0].code, snapshot })
-    for (let i = 0; i < 9; i++) {
-      advance(6000)
-      poll({ snapshot: { ...snapshot, revision: String(i) } })
-    }
-    await expect.poll(() => device.frames.some((frame) => frame.snapshot?.revision === "8")).toBe(true)
-    expect(device.frames.some((frame) => frame.type === "ping")).toBe(true)
+  it("offers each phone request once and reports what happened to it", async () => {
+    const { poll, device } = await approved()
+    const act = { type: "act", kind: "message", text: "continue", sequence: 1, sessionId: "other" }
+    device.channel.send(act)
+    await expect.poll(() => poll({ snapshot: view() }).pending).toEqual({ id: 1, kind: "message", text: "continue" })
+    expect(poll({ action: "consume", id: 2 }).accepted).toBe(false)
+    expect(poll({ action: "consume", id: 1 }).accepted).toBe(true)
+    expect(poll({ action: "consume", id: 1 }).accepted).toBe(false)
+    expect(poll({ snapshot: view() }).pending).toBeUndefined()
+    poll({ snapshot: view(), result: { id: 1, status: "queued" } })
+    await expect.poll(() => device.frames.at(-1)?.receipt).toEqual({ id: 1, status: "queued" })
+    device.channel.send(act)
+    await expect.poll(() => device.frames.at(-1)).toEqual({ type: "refused", reason: "stale" })
+    expect(poll({ snapshot: view() }).pending).toBeUndefined()
   })
 
-  it("expires a stale proposal, cancels offline review and holds uncertain sends", async () => {
-    const { origin, room, secret, poll, advance } = await setup()
-    const device = await phone(origin, room, secret)
-    await expect.poll(() => device.frames[0]?.type).toBe("compare")
-    const snapshot = { revision: "one", canSend: true, messages: [] }
-    poll({ action: "allow", code: device.frames[0].code, snapshot })
-    await expect.poll(() => device.frames.at(-1)?.type).toBe("view")
-    const invite = device.frames.find((frame) => frame.type === "grant")
-    const propose = { type: "propose", revision: "one", text: "follow up", sequence: 1 }
-    device.channel.send(propose)
+  it("refuses requests that do not match the conversation and says why", async () => {
+    const permission = { id: "p", canAllow: false }
+    const question = { id: "q", options: ["/tmp"], custom: false }
+    const snapshot = view({ permission, question })
+    const { poll, device } = await approved(snapshot)
+    const refused = async (request) => {
+      const count = device.frames.filter((frame) => frame.type === "refused").length
+      device.channel.send({ type: "act", sequence: 1, ...request })
+      await expect.poll(() => device.frames.filter((frame) => frame.type === "refused").length).toBe(count + 1)
+      expect(poll({ snapshot }).pending).toBeUndefined()
+      return device.frames.findLast((frame) => frame.type === "refused").reason
+    }
+    expect(await refused({ kind: "message", text: " /command" })).toBe("command")
+    expect(await refused({ kind: "message", text: "!cmd" })).toBe("command")
+    expect(await refused({ kind: "message", text: "abc\u202etest" })).toBe("characters")
+    expect(await refused({ kind: "message", text: "x".repeat(2001) })).toBe("stale")
+    expect(await refused({ kind: "shell", text: "ls" })).toBe("stale")
+    expect(await refused({ kind: "stop" })).toBe("stale")
+    expect(await refused({ kind: "permission", target: "p", reply: "once" })).toBe("stale")
+    expect(await refused({ kind: "permission", target: "p", reply: "always" })).toBe("stale")
+    expect(await refused({ kind: "permission", target: "old", reply: "reject" })).toBe("stale")
+    expect(await refused({ kind: "answer", target: "q", text: "typed" })).toBe("stale")
+    expect(await refused({ kind: "answer", target: "old", text: "/tmp" })).toBe("stale")
+    device.channel.send({ type: "act", sequence: 1, kind: "answer", target: "q", text: "/tmp" })
+    await expect.poll(() => poll({ snapshot }).pending?.target).toBe("q")
+    // The question was answered on the desktop before the renderer claimed the phone's answer.
+    expect(poll({ snapshot: view() }).pending).toBeUndefined()
+    await expect.poll(() => device.frames.at(-1)?.receipt).toEqual({ id: 1, status: "declined" })
+  })
+
+  it("runs a request whose phone was locked right after sending it", async () => {
+    const { origin, room, poll, device, resume } = await approved()
+    device.channel.send({ type: "act", sequence: 1, kind: "message", text: "continue" })
     await expect.poll(() => poll().pending?.id).toBe(1)
-    snapshot.revision = "two"
-    expect(poll({ snapshot }).pending).toBeUndefined()
-    expect(poll({ action: "consume", id: 1, revision: "one" }).accepted).toBe(false)
-    advance(2500)
-    device.channel.send({ ...propose, sequence: 2, revision: "two" })
-    await expect.poll(() => poll().pending?.id).toBe(2)
     device.peer.close()
-    await expect.poll(() => poll().state).toBe("away")
-    const other = await phone(origin, room, invite.resume, true)
+    await expect.poll(() => poll({ snapshot: view() }).state).toBe("away")
+    expect(poll({ action: "consume", id: 1 }).accepted).toBe(true)
+    poll({ snapshot: view(), result: { id: 1, status: "sent" } })
+    const returned = await phone(origin, room, resume, true)
     await expect
       .poll(() => {
-        poll({ snapshot })
-        return other.frames[0]?.receipt
+        poll({ snapshot: view() })
+        return returned.frames.at(-1)?.receipt
       })
-      .toEqual({ id: 2, status: "declined" })
-    expect(poll().pending).toBeUndefined()
-    advance(2500)
-    other.channel.send({ ...propose, sequence: 3, revision: "two" })
-    await expect.poll(() => poll().pending?.id).toBe(3)
-    expect(poll({ action: "consume", id: 3, revision: "two" }).accepted).toBe(true)
-    for (let i = 0; i < 6; i++) {
-      advance(10000)
-      poll({ snapshot })
-    }
-    await expect
-      .poll(() => other.frames.find((frame) => frame.receipt?.status === "unknown")?.snapshot.canSend)
-      .toBe(false)
-    advance(3600000)
-    expect(poll().state).toBe("ended")
+      .toEqual({ id: 1, status: "sent" })
   })
 
-  it("fails closed on wrong secrets, expired invites and a missing desktop", async () => {
+  it("cancels a request that waits for a desktop decision when its phone disconnects", async () => {
+    const { poll, device } = await approved(view({ confirmFirst: true }))
+    device.channel.send({ type: "act", sequence: 1, kind: "message", text: "continue" })
+    await expect.poll(() => poll().pending?.id).toBe(1)
+    device.peer.close()
+    await expect.poll(() => poll().state).toBe("away")
+    expect(poll().pending).toBeUndefined()
+    expect(poll({ action: "consume", id: 1 }).accepted).toBe(false)
+  })
+
+  it("reports an uncertain outcome without locking the phone out, and corrects it when the result arrives", async () => {
+    const { poll, device, advance } = await approved()
+    device.channel.send({ type: "act", sequence: 1, kind: "message", text: "continue" })
+    await expect.poll(() => poll().pending?.id).toBe(1)
+    poll({ action: "consume", id: 1 })
+    advance(60_000)
+    poll({ snapshot: view() })
+    await expect.poll(() => device.frames.at(-1)?.receipt).toEqual({ id: 1, status: "unknown" })
+    expect(device.frames.at(-1).snapshot.canSend).toBe(true)
+    poll({ snapshot: view(), result: { id: 1, status: "sent" } })
+    await expect.poll(() => device.frames.at(-1)?.receipt).toEqual({ id: 1, status: "sent" })
+  })
+
+  it("checks phone liveness by itself, however often the view changes", async () => {
+    const { poll, device, advance } = await approved()
+    advance(6000)
+    poll({ snapshot: view({ status: "changed" }) })
+    await expect.poll(() => device.frames.some((frame) => frame.type === "ping"), { timeout: 2500 }).toBe(true)
+  })
+
+  it("fails closed on a wrong invitation and an expired one", async () => {
     const { origin, room, poll } = await setup()
     await phone(origin, room, randomSecret())
     await expect.poll(() => poll().state).toBe("ended")
-    const grant = await setup()
-    grant.advance(20000)
-    expect(grant.poll().state).toBe("ended")
     const expired = await setup()
     expired.advance(300000)
     expect(expired.poll().state).toBe("ended")
+    const abandoned = await setup()
+    const device = await phone(abandoned.origin, abandoned.room, abandoned.secret)
+    await expect.poll(() => abandoned.poll().state).toBe("confirm")
+    device.peer.close()
+    await expect.poll(() => abandoned.poll().state).toBe("ended")
+    expect(abandoned.tunnel().aborted).toBe(true)
+  })
+
+  it("ends without its desktop window, but not because the computer slept", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    try {
+      let time = 0
+      const changes = []
+      const grant = createGrant(async () => "https://phone.test", { now: () => time, onEnd: () => changes.push("end") })
+      cleanup.push(grant.end)
+      time = 200_000
+      vi.advanceTimersByTime(3000)
+      expect(grant.exchange({}).state).not.toBe("ended")
+      time += 90_000
+      vi.advanceTimersByTime(5000)
+      expect(grant.alive()).toBe(true)
+      vi.advanceTimersByTime(1000)
+      expect(grant.alive()).toBe(false)
+      expect(changes).toEqual(["end"])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

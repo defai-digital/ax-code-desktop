@@ -1422,8 +1422,10 @@ async function main(options = {}) {
   })
   uiAuthController = bootstrapResult.uiAuthController
   if (process.env.AX_CODE_DESKTOP_RUNTIME === "desktop") {
-    const stopSharing = registerRemoteControl(app, (port, signal, end, assigned) =>
-      openQuickTunnel(AX_CODE_DESKTOP_DATA_DIR, port, signal, end, assigned),
+    const stopSharing = registerRemoteControl(
+      app,
+      (port, signal, end, assigned) => openQuickTunnel(AX_CODE_DESKTOP_DATA_DIR, port, signal, end, assigned),
+      options.onRemoteControlChange,
     )
     server.once("close", stopSharing)
   }

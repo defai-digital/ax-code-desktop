@@ -69,10 +69,12 @@ export const buildQueuedAutoSendPayload = (queue: QueuedMessage[]) => {
     return null
   }
 
-  const agents = useAgentsStore.getState().getVisibleAgents()
-  const { sanitizedText, mention } = parseAgentMentions(queued.content, agents)
+  const { sanitizedText, mention } = queued.plainText
+    ? { sanitizedText: queued.content, mention: null }
+    : parseAgentMentions(queued.content, useAgentsStore.getState().getVisibleAgents())
 
   return {
+    plainText: queued.plainText === true,
     queuedMessageId: queued.id,
     messageId: queued.messageId,
     primaryText: sanitizedText,
@@ -359,7 +361,7 @@ export function useQueuedMessageAutoSend(enabledOrOptions?: boolean | { enabled?
           ""
         ))
           .replace(/\/+$/, "")
-        if (root && payload.primaryText.includes("@")) {
+        if (root && !payload.plainText && payload.primaryText.includes("@")) {
           const confirmed = loadConfirmedMentions(sessionId)
           const mentioned = extractInlineFileMentions(payload.primaryText, {
             root,

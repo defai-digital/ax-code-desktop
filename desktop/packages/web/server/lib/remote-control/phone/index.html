@@ -3,22 +3,38 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>AX Code · Remote Control</title>
+    <title>AX Code</title>
     <link rel="stylesheet" href="/phone.css" />
     <script type="module" src="/phone.js"></script>
   </head>
   <body>
-    <header><strong>AX Code</strong><button id="leave" hidden>Disconnect</button></header>
+    <header><strong>AX Code</strong><button id="leave" type="button" hidden></button></header>
     <main>
       <p id="status" role="status">Connecting…</p>
-      <h1 id="title">Remote Control</h1>
-      <p id="scope"></p>
+      <h1 id="title"></h1>
       <section id="messages"></section>
     </main>
-    <form hidden autocomplete="off">
-      <label for="text" id="question">Follow up</label>
-      <textarea id="text" rows="2" maxlength="2000" required></textarea>
-      <div id="footer"><small id="result" role="status"></small><button id="send">Request</button></div>
-    </form>
+    <footer id="controls" hidden>
+      <p id="desktop" class="card" hidden></p>
+      <section id="permission" class="card" hidden>
+        <strong id="permission-title"></strong>
+        <pre id="permission-detail" dir="auto"></pre>
+        <p id="permission-note"></p>
+        <div class="row"><button id="deny" type="button"></button><button id="allow" type="button"></button></div>
+      </section>
+      <form id="question" class="card" autocomplete="off" hidden>
+        <strong id="question-title"></strong>
+        <p id="question-text" dir="auto"></p>
+        <div id="options"></div>
+        <div id="custom" class="row">
+          <textarea id="answer" rows="1" maxlength="2000" dir="auto"></textarea><button id="reply"></button>
+        </div>
+      </form>
+      <p id="result" role="status"></p>
+      <form id="composer" class="row" autocomplete="off">
+        <textarea id="text" rows="1" maxlength="2000" dir="auto"></textarea>
+        <button id="stop" type="button" hidden></button><button id="send"></button>
+      </form>
+    </footer>
   </body>
 </html>

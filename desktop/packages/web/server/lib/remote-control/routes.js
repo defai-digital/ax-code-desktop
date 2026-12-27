@@ -1,7 +1,7 @@
 import express from "express"
 import { createGrant } from "./grant.js"
 
-export function registerRemoteControl(app, openTunnel) {
+export function registerRemoteControl(app, openTunnel, onActiveChange = () => {}) {
   let active
   app.post("/api/system/remote-control", express.json({ limit: "128kb" }), (req, res) => {
     res.set("Cache-Control", "no-store")
@@ -9,7 +9,8 @@ export function registerRemoteControl(app, openTunnel) {
     const body = req.body
     if (body?.action === "start") {
       if (active?.alive()) return res.status(409).json({ error: "Already sharing" })
-      active = createGrant(openTunnel)
+      onActiveChange(true)
+      active = createGrant(openTunnel, { labels: body.labels, onEnd: () => onActiveChange(false) })
       return res.json({ owner: active.owner, state: "connecting" })
     }
     if (!active || body?.owner !== active.owner) return res.status(403).json({ error: "Forbidden" })

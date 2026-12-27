@@ -1,29 +1,51 @@
-/* global location, history, document, window, WebSocket */
+/* global location, history, document, window, WebSocket, sessionStorage */
 import { createChannel } from "./channel.js"
 
+const STORE = "ax-code-remote"
+const get = (id) => document.getElementById(id)
+const controls = ["deny", "allow", "reply", "send", "stop"].map(get)
 let [room, secret] = location.hash.slice(1).split(".")
 history.replaceState(null, "", "/")
-const get = (id) => document.getElementById(id)
-const form = document.querySelector("form")
-const input = get("text")
+let labels = {}
+let expires = 0
+// A phone may discard a tab in the background. Only an approved tab stored something to return with.
+if (!secret) {
+  try {
+    ;({ room, secret, expires, labels } = JSON.parse(sessionStorage.getItem(STORE) ?? "{}"))
+    labels ??= {}
+  } catch {
+    // Storage can be blocked. The tab then needs a new code after a reload.
+  }
+}
 let socket
 let channel
 let view
-let expires = 0
 let active = true
-let outstanding = 0
-let uncertain = false
+let outstanding
+let notice = ""
 let lastSeen = Date.now()
 let connectedAt = 0
 let retry
-let disconnectedAt
+let settling
+// The desktop sends its own language with the comparison code. Until then there is nothing to translate from.
+const label = (name) => labels[name] ?? ""
+const say = (id, text) => {
+  get(id).textContent = text
+}
+
+function save() {
+  try {
+    sessionStorage.setItem(STORE, JSON.stringify({ room, secret, expires, labels }))
+  } catch {
+    // See above.
+  }
+}
 
 function clearView() {
   get("messages").replaceChildren()
-  get("title").textContent = "Remote Control"
-  get("scope").textContent = input.value = get("result").textContent = get("question").textContent = ""
-  form.hidden = true
-  if (view?.pending) outstanding = view.pending
+  for (const id of ["title", "permission-detail", "question-text"]) say(id, "")
+  get("options").replaceChildren()
+  get("controls").hidden = true
   view = undefined
 }
 
@@ -31,80 +53,147 @@ function end() {
   if (!active) return
   active = false
   clearInterval(watchdog)
+  clearTimeout(settling)
   clearTimeout(retry)
   channel?.close()
   socket?.close()
   clearView()
+  get("text").value = get("answer").value = ""
   secret = channel = undefined
-  get("status").textContent = "Access ended. Scan a new code on the desktop."
-  form.hidden = get("leave").hidden = true
+  try {
+    sessionStorage.removeItem(STORE)
+  } catch {
+    // See above.
+  }
+  say("status", label("ended") || "Access ended. Start remote control again on your computer.")
+  get("leave").hidden = true
+}
+
+function translate() {
+  const text = { leave: "end", deny: "deny", allow: "allow", reply: "answer", send: "send", stop: "stop" }
+  for (const [id, name] of Object.entries(text)) say(id, label(name))
+  if (label("language")) document.documentElement.lang = label("language")
+  say("permission-title", label("approve"))
+  say("question-title", label("asks"))
+  say("desktop", label("desktop"))
+  get("text").placeholder = label("message")
+  get("text").setAttribute("aria-label", label("message"))
+  get("answer").placeholder = label("answer")
+  get("answer").setAttribute("aria-label", label("answer"))
+}
+
+function update() {
+  const online = active && Boolean(view) && socket?.readyState === WebSocket.OPEN
+  const blocked = !online || Boolean(outstanding || view.pending)
+  for (const control of controls) control.disabled = blocked
+  // A card that just replaced another one ignores a tap that was meant for the previous one.
+  const paused = blocked || Boolean(settling)
+  for (const option of get("options").children) option.disabled = paused
+  for (const id of ["deny", "reply", "stop"]) get(id).disabled = paused
+  get("leave").disabled = !online
+  if (view) {
+    get("send").disabled = blocked || !view.snapshot.canSend
+    get("allow").disabled = paused || !view.snapshot.permission?.canAllow
+  }
+  say("result", outstanding || view?.pending ? label(view?.snapshot.confirmFirst ? "waiting" : "sending") : notice)
+}
+
+function renderMessages(messages) {
+  const follow = !view || window.innerHeight + window.scrollY >= document.body.scrollHeight - 80
+  if (JSON.stringify(view?.snapshot.messages) === JSON.stringify(messages)) return
+  get("messages").replaceChildren(
+    ...messages.map(({ role, text }) => {
+      const row = document.createElement("article")
+      row.dataset.role = role
+      row.dir = "auto"
+      const name = document.createElement("strong")
+      name.textContent = role === "user" ? label("you") : "AX Code"
+      row.append(name, "\n", text)
+      return row
+    }),
+  )
+  if (follow) window.requestAnimationFrame(() => window.scrollTo(0, document.body.scrollHeight))
+}
+
+function renderQuestion(question) {
+  get("question").hidden = !question
+  if (question?.id === view?.snapshot.question?.id) return
+  get("answer").value = ""
+  say("question-text", question?.text ?? "")
+  get("custom").hidden = !question?.custom
+  get("options").replaceChildren(
+    ...(question?.options ?? []).map((text) => {
+      const option = document.createElement("button")
+      option.type = "button"
+      option.dir = "auto"
+      option.textContent = text
+      option.onclick = () => act({ kind: "answer", target: question.id, text })
+      return option
+    }),
+  )
 }
 
 function render(data) {
-  const { snapshot, pending, receipt } = data
-  // Follow-ups and answers share a field. Even identical questions can be separate requests.
+  const { snapshot, receipt } = data
   const previous = view?.snapshot
-  if (!previous || previous.questionId !== snapshot.questionId || previous.question !== snapshot.question) {
-    input.value = ""
+  if (previous?.permission?.id !== snapshot.permission?.id || previous?.question?.id !== snapshot.question?.id) {
+    clearTimeout(settling)
+    settling = setTimeout(() => {
+      settling = undefined
+      update()
+    }, 700)
   }
-  const messages = get("messages")
-  const follow = !view || window.innerHeight + window.scrollY >= document.body.scrollHeight - 80
-  if (JSON.stringify(view?.snapshot.messages) !== JSON.stringify(snapshot.messages)) {
-    messages.replaceChildren(
-      ...snapshot.messages.map(({ role, text }) => {
-        const row = document.createElement("article")
-        row.dataset.role = role
-        const label = document.createElement("strong")
-        label.textContent = role === "user" ? "You" : "AX Code"
-        row.append(label, "\n", text)
-        return row
-      }),
-    )
-    if (follow) window.requestAnimationFrame(() => window.scrollTo(0, document.body.scrollHeight))
+  renderMessages(snapshot.messages)
+  renderQuestion(snapshot.question)
+  const { permission } = snapshot
+  get("permission").hidden = !permission
+  say("permission-detail", permission ? permission.name + "\n" + permission.detail : "")
+  say("permission-note", permission?.note ?? "")
+  get("desktop").hidden = !snapshot.needsDesktop
+  get("stop").hidden = !snapshot.running
+  say("title", snapshot.title)
+  say(
+    "status",
+    snapshot.status + " · " + label("ends").replace("{time}", new Date(data.expires).toLocaleTimeString([], { timeStyle: "short" })),
+  )
+  if (outstanding && receipt?.id === outstanding.sequence) {
+    const { input, text } = outstanding
+    // Keep a draft that did not arrive, and one typed since.
+    if (input && receipt.status !== "declined" && input.value === text) input.value = ""
+    notice = label(receipt.status)
+    outstanding = undefined
+  } else if (outstanding && data.pending !== outstanding.sequence && outstanding.socket !== socket) {
+    // The connection broke around the send and the desktop knows nothing about it. Never send it again by itself.
+    notice = label("unknown")
+    outstanding = undefined
   }
-  const submitted = outstanding || view?.pending
-  const missing = submitted && !pending && receipt?.id !== submitted
-  if (submitted && receipt?.id === submitted && receipt.status === "sent") input.value = ""
-  // A spontaneous update can cross a proposal in flight. Wait for its own
-  // acknowledgement; on resume, never retry a frame whose delivery is uncertain.
-  if (pending === outstanding || receipt?.id === outstanding) outstanding = 0
-  if (missing && socket.rejoining) {
-    uncertain = true
-    outstanding = 0
-  }
-  disconnectedAt = undefined
-  socket.rejoining = false
   view = data
-  get("status").textContent = snapshot.status + " · Ends " + new Date(data.expires).toLocaleTimeString()
-  get("title").textContent = snapshot.title
-  get("scope").textContent = "Recent messages · Each request needs desktop confirmation"
-  get("question").textContent = snapshot.question || "Follow up"
-  const outcomes = {
-    sent: "Sent",
-    declined: "Declined on desktop",
-    unknown: "Outcome uncertain. Check desktop history. Pair again to send more.",
-  }
-  get("result").textContent = pending
-    ? "Waiting for desktop confirmation"
-    : uncertain
-      ? outcomes.unknown
-      : outstanding
-        ? "Confirming delivery…"
-        : outcomes[receipt?.status] || ""
-  input.disabled = get("send").disabled = Boolean(pending || outstanding || uncertain) || !snapshot.canSend
-  form.hidden = get("leave").hidden = false
+  get("controls").hidden = get("leave").hidden = false
+  update()
+}
+
+function act(request, input) {
+  if (!active || outstanding || !view || view.pending || socket.readyState !== WebSocket.OPEN) return
+  const sequence = (view.receipt?.id ?? 0) + 1
+  outstanding = { sequence, socket, input, text: input?.value }
+  notice = ""
+  channel.send({ type: "act", sequence, ...request })
+  update()
 }
 
 function receive(data) {
   lastSeen = Date.now()
   switch (data.type) {
     case "compare":
-      get("title").textContent = data.code
-      get("status").textContent = "Check this code on your desktop before allowing access."
+      labels = data.labels
+      translate()
+      say("title", data.code)
+      say("status", label("compare"))
       break
     case "grant":
       secret = data.resume
-      expires = Date.now() + 3600000
+      expires = Date.now() + data.ttl
+      save()
       break
     case "view":
       render(data)
@@ -112,10 +201,10 @@ function receive(data) {
     case "ping":
       channel.send({ type: "pong" })
       break
-    case "stale":
-      get("result").textContent = "Session changed. Review the latest state before sending."
-      outstanding = 0
-      input.disabled = get("send").disabled = !view?.snapshot.canSend || Boolean(view?.pending)
+    case "refused":
+      notice = label(data.reason)
+      outstanding = undefined
+      update()
       break
     default:
       end()
@@ -123,57 +212,101 @@ function receive(data) {
 }
 
 function connect() {
+  clearTimeout(retry)
   if (!active || !crypto.subtle || !/^[\w-]{43}$/.test(room) || !/^[\w-]{43}$/.test(secret)) return end()
-  const url = location.origin.replace(/^http/, "ws") + "/phone/" + room
+  if (expires && Date.now() >= expires) return end()
   connectedAt = Date.now()
-  const peer = new WebSocket(url)
-  peer.rejoining = Boolean(expires)
+  const peer = new WebSocket(location.origin.replace(/^http/, "ws") + "/phone/" + room)
+  const resuming = Boolean(expires)
   socket = peer
   peer.binaryType = "arraybuffer"
-  channel = createChannel(secret, false, {
+  const link = createChannel(secret, false, {
     write: (frame) => {
       if (peer.readyState === WebSocket.OPEN) peer.send(frame)
     },
-    ready: () => channel.send({ type: expires ? "resume" : "pair" }),
+    ready: () => link.send({ type: resuming ? "resume" : "pair" }),
     message: receive,
-    error: end,
+    error: () => (resuming ? peer.close() : end()),
   })
-  peer.onopen = () => channel.open()
-  peer.onmessage = (event) => channel.receive(event.data)
+  channel = link
+  peer.onopen = () => link.open()
+  peer.onmessage = (event) => link.receive(event.data)
   peer.onclose = (event) => {
-    channel?.close()
+    link.close()
+    if (socket !== peer) return
     // The one-use invitation is spent before approval. Only the approved tab
     // has a resume credential, including when the browser suspended its timers.
     if (!active || event.code === 4001 || !expires || Date.now() >= expires) return end()
-    disconnectedAt ??= Date.now()
-    clearView()
-    input.disabled = get("send").disabled = true
-    get("status").textContent = "Reconnecting…"
+    say("status", label("reconnecting"))
+    update()
     retry = setTimeout(connect, 2000)
   }
 }
 
-form.onsubmit = (event) => {
-  event.preventDefault()
-  if (!active || input.disabled || outstanding || !view || !input.value.trim() || socket.readyState !== WebSocket.OPEN) return
-  outstanding = (view.receipt?.id ?? 0) + 1
-  input.disabled = get("send").disabled = true
-  get("result").textContent = "Confirming delivery…"
-  channel.send({ type: "propose", sequence: outstanding, revision: view.snapshot.revision, text: input.value })
+// Closing a dead socket can take a minute, so the next one does not wait for it.
+function reconnect() {
+  const old = socket
+  say("status", label("reconnecting"))
+  connect()
+  old?.close()
+  update()
 }
+
+function submit(event, id, request) {
+  event.preventDefault()
+  const input = get(id)
+  if (input.value.trim()) act({ ...request, text: input.value }, input)
+}
+get("composer").onsubmit = (event) => submit(event, "text", { kind: "message" })
+get("question").onsubmit = (event) =>
+  submit(event, "answer", { kind: "answer", target: view?.snapshot.question?.id })
+for (const id of ["text", "answer"]) {
+  get(id).oninput = () => {
+    notice = ""
+    update()
+  }
+}
+for (const [id, reply] of [
+  ["allow", "once"],
+  ["deny", "reject"],
+]) {
+  get(id).onclick = () => act({ kind: "permission", target: view?.snapshot.permission?.id, reply })
+}
+get("stop").onclick = () => act({ kind: "stop" })
 get("leave").onclick = () => {
-  if (!active) return
-  if (socket.readyState !== WebSocket.OPEN) return end()
+  if (!active || !window.confirm(label("leave"))) return
+  if (socket.readyState !== WebSocket.OPEN) return
   channel.send({ type: "leave" })
-  input.disabled = get("send").disabled = true
+  get("leave").disabled = true
   setTimeout(end, 500)
 }
-window.addEventListener("pagehide", end, { once: true })
-const watchdog = setInterval(() => {
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden || !active || !expires) return
+  // The browser paused this page. A socket that heard nothing meanwhile is usually dead already.
+  if (!socket || socket.readyState === WebSocket.CLOSED || Date.now() - lastSeen > 10_000) reconnect()
+})
+// The back-forward cache must not keep the conversation. The stored credential brings it back.
+window.addEventListener("pagehide", () => {
   if (!active) return
+  if (!expires) return end()
+  clearTimeout(retry)
+  const old = socket
+  socket = undefined
+  old?.close()
+  clearView()
+  get("text").value = get("answer").value = ""
+})
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted && active && !socket) reconnect()
+})
+const watchdog = setInterval(() => {
+  if (!active || !socket) return
   if (expires && Date.now() >= expires) return end()
-  if (disconnectedAt && Date.now() - disconnectedAt > 45000) return end()
-  if (view && Date.now() - lastSeen > 45000) clearView()
-  if (socket.readyState <= WebSocket.OPEN && Date.now() - Math.max(lastSeen, connectedAt) > 15000) socket.close()
+  if (view && Date.now() - lastSeen > 45_000) clearView()
+  if (socket.readyState <= WebSocket.OPEN && Date.now() - Math.max(lastSeen, connectedAt) > 15_000) {
+    if (expires) reconnect()
+    else end()
+  }
 }, 3000)
+translate()
 connect()

@@ -1,64 +1,86 @@
 # Remote Control
 
-Use a phone browser to watch one AX Code Desktop conversation, propose a follow-up or suggest a reply to one
-free-form question. Desktop shows the proposed text for review. Each send or answer requires a separate local
-decision. The computer must stay awake with Desktop running on the shared session.
+Use a phone browser to work in one AX Code Desktop conversation while you are away from the computer. You approve the
+phone once. After that it can send messages, answer questions, allow or deny a tool request and stop a run without
+anyone at the desktop. The computer must stay on with Desktop running.
 
-## Share a session
+## Connect a phone
 
-1. In AX Code Desktop choose **Share session** in the conversation title bar or the session menu in the sidebar.
-   Desktop selects that conversation and prepares a temporary Cloudflare Quick Tunnel. No account, domain or
-   server setup is needed. The first share downloads a pinned cloudflared release from GitHub. Desktop verifies
-   its SHA-256 before use and caches it under the Desktop data directory.
+1. In AX Code Desktop choose **Remote control** in the conversation title bar or the session menu in the sidebar.
+   Desktop prepares a temporary Cloudflare Quick Tunnel. No account, domain or server setup is needed. The first use
+   downloads a pinned cloudflared release from GitHub. Desktop verifies its SHA-256 before use and caches it under the
+   Desktop data directory.
 2. Wait for Desktop to reach the temporary address. This can take several minutes. You can close the dialog
    while waiting. It reopens when the code is ready. Choose **End access** to cancel. If startup fails, check
    network access to GitHub and Cloudflare and choose **Retry**.
-3. Check the session title. Anyone you approve sees recent conversation text and live updates, including private
-   content in messages. The projection excludes tool frames, attachments and synthetic parts. Credential filtering
-   is best effort. An assistant can quote a file or tool result in ordinary text.
+3. Check the conversation title and whether the dialog says that automatic tool approval is on. With it on, work started
+   from the phone can use tools without asking anyone.
 4. Scan the QR code with your phone camera within five minutes. Keep the QR private. Compare
    all six digits on both screens, then choose **Allow** on Desktop. If they differ, select **End access**.
-5. On the phone, read the latest activity. When the session can accept a follow-up or a single free-form answer,
-   enter up to 2,000 characters and tap **Request**. Reopen the highlighted desktop control to review the exact
-   text. Reject the proposal or choose **Send** or **Answer**. A confirmed prompt runs under the session's current
-   agent, model and normal permission policy, including any existing automatic permissions. Review tools and
-   stop agent execution on Desktop. A pending tool permission blocks new phone requests.
-6. Leave the phone tab open. After a network interruption it tries to resume with a separate in-memory credential.
-   Desktop ends the share if the phone fails to reconnect within 45 seconds of disconnecting.
-   Leaving or reloading the phone page clears its view and requires a new QR code. A draft is cleared when
-   the question changes or the composer switches between a follow-up and an answer.
-   A stale request, a pending proposal from a disconnected phone or an outdated
-   question loses its approval opportunity. An uncertain runtime receipt blocks further submissions for the grant.
-   Inspect the desktop transcript before starting another grant. No operation is automatically replayed.
-7. Choose **End access** to revoke, or **Disconnect** on the phone. Switching sessions, closing the owning view,
-   losing the desktop heartbeat for 20 seconds, or reaching the one-hour deadline ends sharing. Closing the dialog
-   leaves access active. Revocation blocks future requests. An action already accepted for execution can continue.
+
+## Work from the phone
+
+- **Message.** Enter up to 2,000 characters and tap **Send**. The message runs under the conversation's current agent,
+  model and permission policy, as if it were typed on the desktop. While a run is working the message joins the
+  conversation's queue. An `@` mention stays text: it attaches no file. Messages that start with `/` or `!` are refused, because commands work only on the desktop.
+- **Question.** Tap an option or type an answer. A question with several parts or several choices, or one that
+  contains a credential, is answered on the desktop.
+- **Tool request.** **Allow once** or **Deny**. The phone shows the full command, address or path. Allow is available only
+  when that is complete. Project browser actions, destructive commands, sandbox exceptions, shortened or redacted
+  commands and unknown tools can only be denied from the phone. A large edit shows its path and says that the change is
+  missing. There is no "always" choice.
+  When one request replaces another, the buttons pause briefly, so a tap cannot reach the wrong one.
+- **Stop.** Ends the current run of the conversation. A stop that arrives late can end a newer run.
+- **Locking the phone.** You can lock it, switch apps or reload the page and return at any time during the hour. A
+  message sent just before still runs. Leaving the page clears the conversation from it.
+
+The phone reports each action as sent, queued, not sent or uncertain. Nothing is repeated automatically. After an
+uncertain result, read the conversation before you send again.
+
+On Desktop you can open other conversations meanwhile. The dialog lists the last five phone actions. Turn on
+**Ask here before each phone message** to review messages and answers on the desktop first. Tool requests then stay on
+the desktop too. The option is off for every new connection.
+
+Access ends after one hour, or earlier with **End access** on either device, when the conversation is deleted, archived
+or moved, or when the desktop window that started it closes. Ending it blocks new requests. Work that already started
+continues. A phone that is offline at that moment cannot be told; it clears the conversation from its screen within
+45 seconds and its reconnect credential no longer works.
 
 ## Boundaries and verification
 
+Consent is given once, by comparing the codes. Until **End access**, whoever holds the unlocked phone can give this
+conversation instructions, so treat it like the unlocked desktop. While a phone is connected Desktop keeps the
+computer from going to sleep when idle and keeps its windows running when hidden. Closing a laptop's lid still
+suspends it; the phone reconnects after it wakes if the hour has not passed.
+
 A dedicated loopback listener serves just the phone page, its assets and one phone WebSocket. The local
-Desktop API and runtime stay private. Cloudflare delivers the browser code over HTTPS and must be trusted.
+Desktop API and runtime stay private. Cloudflare delivers the browser code over HTTPS and must be trusted: a changed
+page could send its own instructions during the hour.
 [Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) provide temporary access
 with best-effort availability. Routing uses a random room identifier. The invitation key travels in
 the QR fragment, which the phone removes from browser history. The AkiTTY-derived channel uses Web Crypto, fresh
 connection nonces, HKDF-SHA-256, directional AES-GCM keys and ordered counters. Traffic metadata, including frame
-sizes, addresses and timing, remains visible to Cloudflare. The desktop owner token stays on the local API. Room
-IDs, invitation links, confirmation codes, live transcripts and proposals must stay out of logs and screenshots.
+sizes, addresses and timing, remains visible to Cloudflare. After approval the phone tab keeps a separate reconnect
+credential in its session storage until access ends. The desktop owner token stays on the local API. Room
+IDs, invitation links, confirmation codes, live transcripts and requests must stay out of logs and screenshots.
 
-The projection covers the last 24 loaded records and up to 12,000 text characters plus truncation marks. The
-phone receives fresh state after reconnect. Only a single request can be pending. The local host checks the
-request ID and session revision and claims it once. The desktop rechecks the selected directory and session,
-then uses the ordinary message or question client. Permissions, policy changes, terminal input, file APIs, native
-bridges and session-wide abort are outside the phone protocol.
+The projection covers the last 24 loaded records and up to 12,000 text characters plus truncation marks. It leaves out
+tool output, attachments and synthetic parts. Credential filtering is best effort, and an assistant can quote a file or
+tool result in ordinary text. The host accepts one request at a time, checks it against what the conversation is waiting
+for and hands it out once. The desktop checks the conversation, directory and target again, then uses the ordinary
+message, queue, question, permission or stop client. Policy changes, terminal input, file APIs and native bridges are
+outside the phone protocol.
 
 Run the focused checks from the repository root:
 
 ```sh
 pnpm --dir desktop/packages/web run test server/lib/remote-control
 pnpm --dir desktop/packages/ui run test src/components/remote
+pnpm --dir desktop/packages/electron run test src/remote-control-presence.test.mjs
 ```
 
 For a browser check, use an isolated fixture session with a configured model and a second session with different
-test text. Verify the phone has no transcript before consent, shows only the selected fixture after approval,
-receives a decline, and sends exactly one follow-up after desktop confirmation. Check a brief network drop,
-revocation and expiry. Capture only sanitized DOM assertions outside the pairing screen.
+test text. Verify the phone has no transcript before consent, shows only the selected fixture after approval, sends
+exactly one message without a desktop decision, and reconnects after the phone was locked. Hide the desktop window for
+longer than five minutes and send again. Check revocation and expiry. Capture only sanitized DOM assertions outside the
+pairing screen.

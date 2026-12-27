@@ -66,6 +66,11 @@ async function boot() {
         process.parentPort.postMessage({ type: "desktop-notify", payload })
       } catch {}
     },
+    onRemoteControlChange: (active) => {
+      try {
+        process.parentPort.postMessage({ type: "remote-control", active })
+      } catch {}
+    },
   })
   process.parentPort.postMessage({ type: "ready", port: serverHandle.getPort() })
 }

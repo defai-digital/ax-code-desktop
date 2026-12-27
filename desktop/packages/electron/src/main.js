@@ -18,6 +18,7 @@ const {
   screen,
   net: electronNet,
   powerMonitor,
+  powerSaveBlocker,
   webContents,
   protocol,
 } = require("electron")
@@ -137,6 +138,7 @@ const {
 } = require("./desktop-hosts")
 const { normalizeDevRendererUrl } = require("./renderer-navigation-policy")
 const { createQuitCoordinator } = require("./quit-coordinator")
+const { createRemoteControlPresence } = require("./remote-control-presence")
 const { createStartupAbortGuard } = require("./startup-abort-guard")
 const {
   QUICK_DISPATCH_ACCELERATOR,
@@ -218,6 +220,10 @@ function getDevRendererUrl() {
 let mainWindow = null
 let serverPort = 0
 let serverChild = null
+const remoteControlPresence = createRemoteControlPresence({
+  powerSaveBlocker,
+  getWindows: () => BrowserWindow.getAllWindows(),
+})
 // Latest ax-code runtime origin. Two sources depending on supervision mode:
 // main's own runtime supervision (S2.5 default, via onOriginChange) or the
 // web server over the utilityProcess channel ({ type: "runtime-origin" };
@@ -542,6 +548,8 @@ function spawnServerProcess(wire) {
     ),
   })
   serverChild = child
+  // A share cannot outlive the process it ran in, and a replaced process is no longer heard.
+  remoteControlPresence.setActive(false)
   // A (re)spawn always takes over the port; clear it so windows and IPC never
   // target the dead server while the replacement boots.
   serverPort = 0
@@ -600,6 +608,10 @@ function spawnServerProcess(wire) {
       maybeShowNativeNotification(msg.payload)
       return
     }
+    if (msg?.type === "remote-control") {
+      remoteControlPresence.setActive(msg.active === true)
+      return
+    }
     if (msg?.type === "startup-event" && msg.event?.name) {
       recordStartupEvent(msg.event.name, msg.event.details ?? {}, {
         source: msg.event.source || "web-server",
@@ -623,7 +635,10 @@ function spawnServerProcess(wire) {
     // After crash recovery the old process's exit event may fire AFTER
     // the new process is assigned, which would incorrectly null the
     // reference to the new server.
-    if (serverChild === child) serverChild = null
+    if (serverChild === child) {
+      serverChild = null
+      remoteControlPresence.setActive(false)
+    }
     // Electron's utilityProcess emits only the code today (signal stays
     // undefined); the FSM renders null codes as "unknown exit code".
     wire.exited(code, signal)
@@ -703,6 +718,7 @@ function stopServer() {
   // Null the handle synchronously (the before-quit guard relies on this),
   // then let the FSM run the graceful stop sequence and suppress recovery.
   serverChild = null
+  remoteControlPresence.setActive(false)
   return serverSupervision.stop()
 }
 
@@ -3773,6 +3789,8 @@ app.whenReady().then(async () => {
     await handleStartupFailure(err)
   }
 })
+
+app.on("browser-window-created", (_event, window) => remoteControlPresence.applyTo(window))
 
 app.on("window-all-closed", () => {
   // On macOS, keep the server running so the user can reopen from the dock.

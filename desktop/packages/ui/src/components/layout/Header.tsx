@@ -1160,6 +1160,16 @@ export const Header: React.FC = () => {
     return worktreeDirectory || sessionDirectory || draftDirectory
   }, [draftDirectory, sessionDirectory, worktreeDirectory])
 
+  const remoteSessionId = currentSessionLive?.id
+  const remoteSessionTitle = currentSessionLive?.title ?? ""
+  const remoteControlTarget = React.useMemo(
+    () =>
+      remoteSessionId && !isNewSessionDraftOpen && openDirectory
+        ? { sessionId: remoteSessionId, directory: openDirectory, title: remoteSessionTitle }
+        : undefined,
+    [isNewSessionDraftOpen, openDirectory, remoteSessionId, remoteSessionTitle],
+  )
+
   const catalogWorktreeBranch = useSessionUIStore((state) => {
     const candidateDirectory = normalize(worktreeDirectory || sessionDirectory || "")
     if (!candidateDirectory) {
@@ -1772,9 +1782,7 @@ export const Header: React.FC = () => {
         ) : null}
       </div>
 
-      {isDesktopApp && currentSessionLive && !isNewSessionDraftOpen && openDirectory ? (
-        <RemoteControl sessionId={currentSessionLive.id} title={currentSessionLive.title} directory={openDirectory} />
-      ) : null}
+      {isDesktopApp ? <RemoteControl current={remoteControlTarget} /> : null}
 
       {projectActionsContext ? (
         <ProjectActionsButton

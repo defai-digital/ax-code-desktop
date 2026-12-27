@@ -1,11 +1,20 @@
 import { describe, expect, it } from "vitest"
 
-import type { SessionMessageRecord } from "@/types/sessionMessages"
+import type { PermissionRequest } from "@/types/permission"
 import type { QuestionRequest } from "@/types/question"
+import type { SessionMessageRecord } from "@/types/sessionMessages"
 
-import { canConfirm, recentText, questionTarget, type Screen } from "./projection"
+import { isCurrent, permissionTarget, questionTarget, recentText, type Screen } from "./projection"
 
-const screen: Screen = { title: "Scoped", status: "Idle", messages: [], canSend: true, revision: "v1" }
+const permission = (name: string, extra: Partial<PermissionRequest> = {}): PermissionRequest => ({
+  id: "request",
+  sessionID: "child",
+  permission: name,
+  patterns: ["src/app.ts"],
+  metadata: {},
+  always: [],
+  ...extra,
+})
 
 describe("phone session projection", () => {
   it("omits tool arguments, hidden parts, attachments and synthetic text and bounds the transcript", () => {
@@ -34,29 +43,94 @@ describe("phone session projection", () => {
     expect(messages.map((m) => m.text).join("").length).toBeLessThan(12024)
   })
 
-  it("confirms only the same actionable revision and rejects command and bidi input", () => {
-    const request = { id: 3, text: "Continue", revision: "v1" }
-    expect(canConfirm(request, screen)).toBe(true)
-    expect(canConfirm(request, { ...screen, revision: "v2" })).toBe(false)
-    expect(canConfirm(request, { ...screen, canSend: false })).toBe(false)
-    for (const text of ["  !cmd", " /command", "abc\u202etest"]) {
-      expect(canConfirm({ ...request, text }, screen)).toBe(false)
-    }
-  })
-
-  it("keeps multiple, choice-only and ambiguous questions local", () => {
+  it("shows one single-answer question with its options and keeps the others on the desktop", () => {
     const ask = {
       id: "question",
-      sessionID: "session",
-      questions: [{ header: "Choice", question: "Which?", options: [] }],
+      sessionID: "child",
+      questions: [{ header: "Choice", question: "Which?", options: [{ label: "A", description: "" }] }],
     }
     const withFlags = (flags: Partial<QuestionRequest["questions"][number]>) => ({
       ...ask,
       questions: [{ ...ask.questions[0], ...flags }],
     })
-    expect(questionTarget([ask])).toEqual({ id: ask.id, text: "Which?" })
+    const shown = { id: ask.id, sessionId: "child", text: "Which?", options: ["A"], custom: true }
+    expect(questionTarget([ask])).toEqual(shown)
+    expect(questionTarget([withFlags({ custom: false })])).toEqual({ ...shown, custom: false })
+    expect(questionTarget([withFlags({ custom: false, options: [] })])).toBeUndefined()
     expect(questionTarget([withFlags({ multiple: true })])).toBeUndefined()
-    expect(questionTarget([withFlags({ custom: false })])).toBeUndefined()
+    expect(questionTarget([withFlags({ question: "Bearer fake-test-content" })])).toBeUndefined()
     expect(questionTarget([ask, ask])).toBeUndefined()
+  })
+
+  it("lets the phone allow a command only when the runtime vouches for its full text", () => {
+    const full = permission("bash", {
+      patterns: ["git push"],
+      metadata: { command: "git push --force", bashCommand: "git push --force", bashCwd: "/repo" },
+    })
+    expect(permissionTarget([full])).toMatchObject({
+      sessionId: "child",
+      detail: "/repo\ngit push --force",
+      canAllow: true,
+    })
+    const redacted = permission("bash", { metadata: { command: "curl -H [redacted]" } })
+    expect(permissionTarget([redacted])).toMatchObject({ detail: "curl -H [redacted]", canAllow: false })
+    const bash = (bashCommand: string) => permission("bash", { metadata: { bashCommand } })
+    for (const command of ["echo " + "x".repeat(2000), "echo \u202etxt", "curl -H 'Authorization: Bearer fake-test-content'"]) {
+      expect(permissionTarget([bash(command)])?.canAllow).toBe(false)
+    }
+  })
+
+  it("keeps requests that the phone cannot explain on the desktop", () => {
+    expect(permissionTarget([])).toBeUndefined()
+    expect(permissionTarget([permission("read")])?.canAllow).toBe(true)
+    for (const name of ["webmcp", "bash_destructive", "isolation_escalation", "computer", "some_mcp_tool"]) {
+      expect(permissionTarget([permission(name)])?.canAllow).toBe(false)
+    }
+    expect(permissionTarget([permission("read", { patterns: ["*"] })])?.canAllow).toBe(false)
+    expect(permissionTarget([permission("read", { patterns: [] })])?.canAllow).toBe(false)
+    expect(permissionTarget([permission("webfetch", { metadata: { method: "POST", body: "x" } })])?.canAllow).toBe(false)
+    expect(permissionTarget([permission("bash", { metadata: { bashCommand: "", bashCwd: "/repo" } })])?.canAllow).toBe(
+      false,
+    )
+    expect(permissionTarget([permission("edit", { metadata: { diff: "" } })])?.canAllow).toBe(false)
+    expect(permissionTarget([permission("read", { interactiveOnly: true })])?.canAllow).toBe(false)
+    expect(
+      permissionTarget([permission("external_directory", { metadata: { requireInteractive: true } })])?.canAllow,
+    ).toBe(false)
+  })
+
+  it("shows a small edit in full and says when a large one is missing", () => {
+    expect(permissionTarget([permission("edit", { metadata: { diff: "+ line" } })])).toMatchObject({
+      detail: "src/app.ts\n\n+ line",
+      canAllow: true,
+      hidesChange: false,
+    })
+    expect(permissionTarget([permission("edit", { metadata: { diff: "+".repeat(3000) } })])).toMatchObject({
+      detail: "src/app.ts",
+      canAllow: true,
+      hidesChange: true,
+    })
+    expect(permissionTarget([permission("edit", { metadata: { reason: "git_control_path" } })])?.canAllow).toBe(false)
+  })
+
+  it("matches a request only with what the conversation is waiting for", () => {
+    const screen: Screen = {
+      title: "",
+      status: "",
+      messages: [],
+      running: false,
+      canSend: true,
+      confirmFirst: false,
+      needsDesktop: false,
+      question: { id: "q", text: "Which?", options: [], custom: true },
+      permission: { id: "p", name: "computer", detail: "", canAllow: false, hidesChange: false, note: "" },
+    }
+    expect(isCurrent({ id: 1, kind: "message", text: "Continue" }, screen)).toBe(true)
+    expect(isCurrent({ id: 1, kind: "message", text: "Continue" }, { ...screen, canSend: false })).toBe(false)
+    expect(isCurrent({ id: 1, kind: "stop" }, screen)).toBe(false)
+    expect(isCurrent({ id: 1, kind: "answer", target: "q", text: "A" }, screen)).toBe(true)
+    expect(isCurrent({ id: 1, kind: "answer", target: "old", text: "A" }, screen)).toBe(false)
+    expect(isCurrent({ id: 1, kind: "permission", target: "p", reply: "reject" }, screen)).toBe(true)
+    expect(isCurrent({ id: 1, kind: "permission", target: "p", reply: "once" }, screen)).toBe(false)
   })
 })
