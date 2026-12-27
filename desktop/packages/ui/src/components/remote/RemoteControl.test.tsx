@@ -2,13 +2,14 @@ import React, { act } from "react"
 import { afterEach, expect, it, vi } from "vitest"
 
 import { cleanup, render, within } from "@/test/dom"
+import { useSessionQuestions } from "@/sync/sync-context"
 import { RemoteControl } from "./RemoteControl"
 import { requestSessionShare, useShareRequest } from "./shareRequest"
 
 vi.mock("@/lib/i18n", () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock("@/sync/sync-context", () => ({
   useSessionMessageRecords: () => [{ info: { id: "last", role: "user" }, parts: [] }],
-  useSessionQuestions: () => [],
+  useSessionQuestions: vi.fn(() => []),
   useSessionPermissions: () => [],
   useSessionStatus: () => undefined,
   useEnsureSessionMessages: () => {},
@@ -28,6 +29,7 @@ vi.mock("@/components/ui/dialog", () => ({
 
 afterEach(() => {
   cleanup()
+  vi.mocked(useSessionQuestions).mockReset()
   useShareRequest.setState(null, true)
   vi.unstubAllGlobals()
 })
@@ -37,6 +39,32 @@ const view = (sessionId: string) => (
     <RemoteControl sessionId={sessionId} directory="/repo" title={sessionId} />
   </React.StrictMode>
 )
+
+it("distinguishes consecutive phone questions even when their prompts match", async () => {
+  const ids: string[] = []
+  const questions = vi.mocked(useSessionQuestions)
+  const ask = (id: string) =>
+    questions.mockReturnValue([
+      { id, sessionID: "first", questions: [{ header: "Review", question: "Proceed?", options: [] }] },
+    ])
+  vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body))
+    if (body.action === "start") return Response.json({ state: "confirm", code: "123456", owner: "test" })
+    if (body.action === "allow") ids.push(body.snapshot.questionId)
+    return Response.json({ state: "live" })
+  })
+  ask("one")
+  const { container, rerender } = render(view("first"))
+  const click = (name: string) => act(async () => within(container).getByRole("button", { name }).click())
+  await click("remote.name")
+  await click("notificationCenter.allow")
+  await click("remote.stop")
+  ask("two")
+  await act(async () => rerender(view("first")))
+  await click("remote.name")
+  await click("notificationCenter.allow")
+  expect(ids).toEqual(["one", "two"])
+})
 
 it("starts from the title bar without configuration and explains a second-window conflict", async () => {
   const fetch = vi.fn().mockResolvedValue(new Response(null, { status: 409 }))

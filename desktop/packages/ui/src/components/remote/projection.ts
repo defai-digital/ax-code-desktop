@@ -7,6 +7,7 @@ export type Screen = {
   title: string
   status: string
   messages: { role: string; text: string }[]
+  questionId?: string
   question?: string
   revision: string
   canSend: boolean

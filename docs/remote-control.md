@@ -25,7 +25,9 @@ decision. The computer must stay awake with Desktop running on the shared sessio
    stop agent execution on Desktop. A pending tool permission blocks new phone requests.
 6. Leave the phone tab open. After a network interruption it tries to resume with a separate in-memory credential.
    Desktop ends the share if the phone fails to reconnect within 45 seconds of disconnecting.
-   A reload requires a new QR code. A stale request, a pending proposal from a disconnected phone or an outdated
+   Leaving or reloading the phone page clears its view and requires a new QR code. A draft is cleared when
+   the question changes or the composer switches between a follow-up and an answer.
+   A stale request, a pending proposal from a disconnected phone or an outdated
    question loses its approval opportunity. An uncertain runtime receipt blocks further submissions for the grant.
    Inspect the desktop transcript before starting another grant. No operation is automatically replayed.
 7. Choose **End access** to revoke, or **Disconnect** on the phone. Switching sessions, closing the owning view,

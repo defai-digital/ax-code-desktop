@@ -87,6 +87,7 @@ function SessionControl({ sessionId, directory, title }: Target): React.ReactNod
       title: redactWebMcpText(title).slice(0, 200),
       messages,
       status: label,
+      questionId: question?.id,
       question: question?.text,
       revision: JSON.stringify([
         records.at(-1)?.info.id,

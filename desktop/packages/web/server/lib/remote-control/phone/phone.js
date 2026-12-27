@@ -28,7 +28,9 @@ function clearView() {
 }
 
 function end() {
+  if (!active) return
   active = false
+  clearInterval(watchdog)
   clearTimeout(retry)
   channel?.close()
   socket?.close()
@@ -40,6 +42,11 @@ function end() {
 
 function render(data) {
   const { snapshot, pending, receipt } = data
+  // Follow-ups and answers share a field. Even identical questions can be separate requests.
+  const previous = view?.snapshot
+  if (!previous || previous.questionId !== snapshot.questionId || previous.question !== snapshot.question) {
+    input.value = ""
+  }
   const messages = get("messages")
   const follow = !view || window.innerHeight + window.scrollY >= document.body.scrollHeight - 80
   if (JSON.stringify(view?.snapshot.messages) !== JSON.stringify(snapshot.messages)) {
@@ -161,7 +168,8 @@ get("leave").onclick = () => {
   input.disabled = get("send").disabled = true
   setTimeout(end, 500)
 }
-setInterval(() => {
+window.addEventListener("pagehide", end, { once: true })
+const watchdog = setInterval(() => {
   if (!active) return
   if (expires && Date.now() >= expires) return end()
   if (disconnectedAt && Date.now() - disconnectedAt > 45000) return end()
