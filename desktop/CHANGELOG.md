@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [7.30.39] - 2026-12-28
+
+### Fixed
+
+- Show the remote control QR code once the phone page is reachable, even if the computer has cached an earlier DNS failure.
+- Allow secure WebSockets explicitly for the assigned tunnel and retry a failed upgrade twice before pairing starts.
+- Disable phone controls when a stalled connection clears the conversation.
+
 ## [7.30.38] - 2026-12-26
 
 ### Fixed
