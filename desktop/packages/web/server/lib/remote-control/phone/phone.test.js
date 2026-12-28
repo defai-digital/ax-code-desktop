@@ -367,3 +367,34 @@ it("disables controls when a stale closing socket clears the view", async () => 
   expect(element("allow").disabled).toBe(true)
   expect(element("deny").disabled).toBe(true)
 })
+
+it("retries a failed WebSocket upgrade before pairing but never reuses a spent invitation", async () => {
+  const { sockets, storage } = createPage({ hash: "#" + "a".repeat(43) + "." + "b".repeat(43) })
+  await import("./phone.js")
+  sockets[0].onclose({ code: 1006 })
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(sockets).toHaveLength(2)
+  expect(storage.size).toBe(0)
+  sockets[1].onopen()
+  sockets[1].onclose({ code: 1006 })
+  await vi.advanceTimersByTimeAsync(10000)
+  expect(sockets).toHaveLength(2)
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it("stops after two pre-pairing retries or an explicit revocation", async () => {
+  const hash = "#" + "a".repeat(43) + "." + "b".repeat(43)
+  const { sockets } = createPage({ hash })
+  await import("./phone.js")
+  for (let attempt = 0; attempt < 3; attempt++) {
+    sockets.at(-1).onclose({ code: 1006 })
+    await vi.advanceTimersByTimeAsync(2000)
+  }
+  expect(sockets).toHaveLength(3)
+  expect(vi.getTimerCount()).toBe(0)
+  const revoked = createPage({ hash })
+  await import("./phone.js")
+  revoked.sockets[0].onclose({ code: 4001 })
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(revoked.sockets).toHaveLength(1)
+})

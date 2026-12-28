@@ -12,7 +12,9 @@ anyone at the desktop. The computer must stay on with Desktop running.
    Desktop data directory.
 2. Wait for Desktop to reach the temporary address. This can take several minutes. You can close the dialog
    while waiting. It reopens when the code is ready. Choose **End access** to cancel. If startup fails, check
-   network access to GitHub and Cloudflare and choose **Retry**.
+   network access to GitHub and Cloudflare and choose **Retry**. If the phone cannot open the page, check that its
+   network can reach the temporary `trycloudflare.com` address. If the page opens but no code appears, check that
+   the phone network allows secure WebSockets, then start a new invitation.
 3. Check the conversation title and whether the dialog says that automatic tool approval is on. With it on, work started
    from the phone can use tools without asking anyone.
 4. Scan the QR code with your phone camera within five minutes. Keep the QR private. Compare
@@ -59,6 +61,11 @@ suspends it; the phone reconnects after it wakes if the hour has not passed.
 A dedicated loopback listener serves just the phone page, its assets and one phone WebSocket. The local
 Desktop API and runtime stay private. Cloudflare delivers the browser code over HTTPS and must be trusted: a changed
 page could send its own instructions during the hour.
+To avoid caching a missing DNS record while Cloudflare is still publishing the address, Desktop queries Cloudflare
+DNS over HTTPS for the temporary hostname alone. It checks the phone page over HTTPS with the original hostname
+and certificate verification before showing the QR code. The system resolver remains available as a fallback.
+The phone retries a failed WebSocket upgrade twice, only before the pairing handshake starts.
+
 [Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) provide temporary access
 with best-effort availability. Routing uses a random room identifier. The invitation key travels in
 the QR fragment, which the phone removes from browser history. The AkiTTY-derived channel uses Web Crypto, fresh

@@ -9,7 +9,8 @@ export function createPhoneServer(room, getOrigin, join) {
     assets.set(name === "index.html" ? "/" : "/" + name, readFileSync(new URL("./phone/" + name, import.meta.url)))
   }
   const server = createServer((req, res) => {
-    if (req.method !== "GET" || !assets.has(req.url) || "https://" + req.headers.host !== getOrigin()) {
+    const origin = getOrigin()
+    if (req.method !== "GET" || !assets.has(req.url) || "https://" + req.headers.host !== origin) {
       return res.writeHead(404).end()
     }
     const type = req.url === "/" ? "text/html" : req.url === "/phone.css" ? "text/css" : "text/javascript"
@@ -18,8 +19,11 @@ export function createPhoneServer(room, getOrigin, join) {
       "Cache-Control": "no-store",
       "Referrer-Policy": "no-referrer",
       "X-Content-Type-Options": "nosniff",
+      // Some browsers do not include WebSocket upgrades in connect-src 'self'.
       "Content-Security-Policy":
-        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src " +
+        origin.replace(/^https:/, "wss:") +
+        "; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
     })
     res.end(assets.get(req.url))
   })

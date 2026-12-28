@@ -143,11 +143,11 @@ describe("outbound remote control", () => {
   it("only exposes phone assets on the assigned host and rejects other origins", async () => {
     const { origin, room, poll } = await setup()
     const headers = { Host: "phone.test" }
-    const get = (path, host = headers) =>
+    const get = (path, host = headers, header) =>
       new Promise((resolve, reject) => {
         const req = request(origin + path, { headers: host }, (res) => {
           res.resume()
-          resolve(res.statusCode)
+          resolve(header ? res.headers[header] : res.statusCode)
         })
         req.on("error", reject)
         req.end()
@@ -155,6 +155,8 @@ describe("outbound remote control", () => {
     expect(poll().link.startsWith("https://phone.test/#")).toBe(true)
     expect(await get("/", {})).toBe(404)
     expect(await get("/")).toBe(200)
+    const policy = await get("/", headers, "content-security-policy")
+    expect(policy.split("; ")).toContain("connect-src wss://phone.test")
     expect(await get("/phone.js")).toBe(200)
     expect(await get("/api/session")).toBe(404)
     for (const [path, source] of [

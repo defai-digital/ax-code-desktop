@@ -29,6 +29,7 @@ let notice = ""
 let noticeReceipt
 let lastSeen = Date.now()
 let connectedAt = 0
+let upgradeRetries = 2
 let retry
 let settling
 // The desktop sends its own language with the comparison code. Until then there is nothing to translate from.
@@ -260,12 +261,22 @@ function connect() {
     error: () => (resuming ? peer.close() : end()),
   })
   channel = link
-  peer.onopen = () => link.open()
+  peer.onopen = () => {
+    // Once the handshake starts, only an approved tab may reconnect.
+    upgradeRetries = 0
+    link.open()
+  }
   peer.onmessage = (event) => link.receive(event.data)
   peer.onclose = (event) => {
     link.close()
     if (socket !== peer) return
     fresh = false
+    if (active && !expires && event.code === 1006 && upgradeRetries > 0) {
+      // The edge can serve the page before the first WebSocket upgrade succeeds.
+      upgradeRetries--
+      retry = setTimeout(connect, 2000)
+      return
+    }
     // The one-use invitation is spent before approval. Only the approved tab
     // has a resume credential, including when the browser suspended its timers.
     if (!active || event.code === 4001 || !expires || Date.now() >= expires) return end()
