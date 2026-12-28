@@ -62,8 +62,8 @@ A dedicated loopback listener serves just the phone page, its assets and one pho
 Desktop API and runtime stay private. Cloudflare delivers the browser code over HTTPS and must be trusted: a changed
 page could send its own instructions during the hour.
 To avoid caching a missing DNS record while Cloudflare is still publishing the address, Desktop queries Cloudflare
-DNS over HTTPS for the temporary hostname alone. It checks the phone page over HTTPS with the original hostname
-and certificate verification before showing the QR code. The system resolver remains available as a fallback.
+DNS over HTTPS for the temporary hostname alone. This check is optional if that resolver is unavailable.
+Desktop always verifies the phone page over HTTPS using the system resolver before showing the QR code.
 The phone retries a failed WebSocket upgrade twice, only before the pairing handshake starts.
 
 [Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) provide temporary access

@@ -1,6 +1,5 @@
 import { spawn, execFile } from "node:child_process"
 import { createHash } from "node:crypto"
-import { get } from "node:https"
 import { isIPv4 } from "node:net"
 import { rmSync } from "fs"
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile, chmod } from "fs/promises"
@@ -109,88 +108,55 @@ export function registeredOrigin(stream, signal) {
   })
 }
 
-// Never resolve the invitation, only the public hostname assigned by cloudflared.
-// Early OS lookups can cache a negative answer long after Cloudflare starts serving the page.
-async function publishedAddresses(origin, signal, request) {
+// Query only the hostname, never the invitation. Looking up the new name via the
+// OS too early can cache a negative answer long after the tunnel goes live.
+async function waitForPublication(origin, signal, request) {
   const url = "https://cloudflare-dns.com/dns-query?name=" + new URL(origin).hostname + "&type=A"
-  const response = await request(url, {
-    headers: { accept: "application/dns-json" },
-    redirect: "error",
-    signal: AbortSignal.any([signal, AbortSignal.timeout(4000)]),
-  })
-  if (!response.ok) {
-    await response.body?.cancel()
-    return []
-  }
-  const data = await response.json()
-  if (data.Status !== 0 || !Array.isArray(data.Answer)) return []
-  return data.Answer.filter((record) => record?.type === 1 && isIPv4(record.data))
-    .slice(0, 2)
-    .map((record) => record.data)
-}
-
-const isPhonePage = (html) => html.includes('src="/phone.js"')
-
-// Override DNS for this one request. Node still uses the assigned hostname for Host, SNI
-// and certificate verification. Do not follow redirects or reuse the connection.
-function probeAddress(origin, address, signal) {
-  return new Promise((resolve, reject) => {
-    const options = {
-      agent: false,
-      family: 4,
-      lookup: (_host, _options, done) => done(null, address, 4),
-      signal: AbortSignal.any([signal, AbortSignal.timeout(4000)]),
-    }
-    get(origin, options, (res) => {
-      res.on("error", reject)
-      if (res.statusCode !== 200) {
-        res.destroy()
-        return resolve(false)
-      }
-      let html = ""
-      res.setEncoding("utf8")
-      res.on("data", (chunk) => {
-        html += chunk
-        if (html.length > 16384) {
-          res.destroy()
-          resolve(false)
-        }
-      })
-      res.on("end", () => resolve(isPhonePage(html)))
-    }).on("error", reject)
-  })
-}
-
-export async function waitForPhonePage(origin, signal, request = fetch, probe = probeAddress) {
-  for (let attempt = 0; !signal.aborted; attempt++) {
-    let addresses
+  // Cloudflare resolvers can disagree during propagation. Bound this hint so a
+  // filtered or unavailable resolver cannot block the ordinary HTTPS check.
+  let published = false
+  for (let attempt = 0; attempt < 30; attempt++) {
+    signal.throwIfAborted()
     try {
-      addresses = await publishedAddresses(origin, signal, request)
+      const response = await request(url, {
+        headers: { accept: "application/dns-json" },
+        redirect: "error",
+        signal: AbortSignal.any([signal, AbortSignal.timeout(4000)]),
+      })
+      if (!response.ok) {
+        await response.body?.cancel()
+        return
+      }
+      const data = await response.json()
+      const ready =
+        data.Status === 0 &&
+        Array.isArray(data.Answer) &&
+        data.Answer.some((record) => record?.type === 1 && isIPv4(record.data))
+      if (ready && published) return
+      published = ready
+    } catch {
+      signal.throwIfAborted()
+      return
+    }
+    await wait(2000, undefined, { signal })
+  }
+}
+
+// Public DNS alone cannot prove that a browser on this network can reach the phone page.
+export async function waitForPhonePage(origin, signal, request = fetch) {
+  await waitForPublication(origin, signal, request)
+  while (!signal.aborted) {
+    try {
+      const response = await request(origin, {
+        redirect: "error",
+        signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+      })
+      if (response.ok && (await response.text()).includes('src="/phone.js"')) return
+      await response.body?.cancel()
     } catch {
       signal.throwIfAborted()
     }
-    for (const address of addresses ?? []) {
-      signal.throwIfAborted()
-      try {
-        if (await probe(origin, address, signal)) return
-      } catch {
-        signal.throwIfAborted()
-      }
-    }
-    // Keep the normal network path available on IPv6-only networks and where DoH is blocked.
-    if (!addresses || attempt >= 15) {
-      try {
-        const response = await request(origin, {
-          redirect: "error",
-          signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
-        })
-        if (response.ok && isPhonePage(await response.text())) return
-        await response.body?.cancel()
-      } catch {
-        signal.throwIfAborted()
-      }
-    }
-    await wait(attempt < 15 ? 2000 : 4000, undefined, { signal })
+    await wait(4000, undefined, { signal })
   }
   signal.throwIfAborted()
 }

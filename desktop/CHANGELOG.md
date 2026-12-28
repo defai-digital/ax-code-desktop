@@ -8,7 +8,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
-- Show the remote control QR code once the phone page is reachable, even if the computer has cached an earlier DNS failure.
+- Wait for Cloudflare DNS to publish the tunnel address before checking the phone page over the local network.
 - Allow secure WebSockets explicitly for the assigned tunnel and retry a failed upgrade twice before pairing starts.
 - Disable phone controls when a stalled connection clears the conversation.
 
