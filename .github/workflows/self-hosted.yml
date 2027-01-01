@@ -1,0 +1,49 @@
+name: AX Code Desktop shared tests
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ax-code-desktop-trusted-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    if: >-
+      github.repository == 'defai-digital/ax-code-desktop' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    name: AX Code Desktop shared tests (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: Windows-x64, worker: defai-windows-x64, shell: cmd }
+          - { platform: macOS-arm64, worker: defai-macos-arm64-02, shell: bash }
+    runs-on:
+      group: defai-private
+      labels: ${{ matrix.worker }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '26'
+          package-manager-cache: false
+      - name: Verify the checked-out revision
+        run: node -e "require('node:assert/strict').equal(require('node:child_process').execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),process.env.GITHUB_SHA)"
+      - name: Validate package test commands
+        run: node desktop/scripts/check-package-test-scripts.mjs
+      - name: Test shared desktop behavior
+        run: node --test "desktop/shared/**/*.test.mjs"
